@@ -76,9 +76,12 @@ class AtexitArray {
   static size_t page_start_of_index(size_t idx) { return page_start(idx * sizeof(AtexitEntry)); }
   static size_t page_end_of_index(size_t idx) { return page_end(idx * sizeof(AtexitEntry)); }
 
-  // Recompact the array if it will save at least one page of memory at the end.
+  // Recompact when unloading a DSO leaves extracted slots (prevents finalized hole runs after
+  // dlclose of transient libraries such as ROM-native Zygisk modules), or whenever a trailing page
+  // can be released back to the OS.
   bool needs_recompaction() const {
-    return page_end_of_index(size_ - extracted_count_) < page_end_of_index(size_);
+    return extracted_count_ > 0 ||
+           page_end_of_index(size_ - extracted_count_) < page_end_of_index(size_);
   }
 
   void set_writable(bool writable, size_t start_idx, size_t num_entries);
