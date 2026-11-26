@@ -71,6 +71,17 @@ static inline bool yasvara_cmdline_is_collector(const char* n) {
          strncmp(n, "com.android.vending.", 20) == 0;
 }
 
+static inline bool yasvara_cmdline_is_rkp_mfg_exempt(const char* n) {
+  return strcmp(n, "com.android.rkpdapp") == 0 ||
+         strcmp(n, "org.yasvara.laras") == 0 ||
+         strcmp(n, "com.google.android.apps.photos") == 0 ||
+         strcmp(n, "com.snapchat.android") == 0 ||
+         strncmp(n, "com.android.camera", 18) == 0 ||
+         strncmp(n, "com.google.android.GoogleCamera", 31) == 0 ||
+         strncmp(n, "com.google.android.cameralite", 29) == 0 ||
+         strncmp(n, "com.google.android.apps.cameralite", 34) == 0;
+}
+
 // Fast 3-byte prefix filter covering 100% of properties Yasvara ever hides, overrides,
 // or normalizes: ro.*, persist.*, init.*, sys.*, service.*, vendor.*.
 // Safely short-circuits left-to-right so 1-2 byte strings never read out of bounds.

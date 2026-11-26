@@ -685,6 +685,43 @@ static void expect_absent(const std::string& name) {
   empty.check();
 }
 
+// TrickyStore's keybox manufacturer follows its own switch. PIF off keeps boot state,
+// model, and ROM markers real, and still hides the staging property from apps.
+static void rkp_manufacturer_independent_of_pif() {
+  set("persist.sys.yasvara.pif", "0");
+  set("persist.sys.yasvara.rkp_manufacturer", "Google");
+  set("ro.product.manufacturer", "Xiaomi");
+  set("ro.product.vendor.manufacturer", "Xiaomi");
+  set("ro.product.manufacturer_for_attestation", "Xiaomi");
+  set("ro.product.model", "onyx");
+  set("ro.boot.verifiedbootstate", "orange");
+  set("ro.yasvara.version", "real-marker");
+
+  process(10000, "example.app");
+  expect_property("ro.product.manufacturer", "Google", "Google");
+  expect_property("ro.product.vendor.manufacturer", "Google", "Google");
+  expect_property("ro.product.manufacturer_for_attestation", "Google", "Google");
+  expect_property("ro.product.model", "onyx", "onyx");
+  expect_property("ro.boot.verifiedbootstate", "orange", "orange");
+  expect_property("ro.yasvara.version", "real-marker", "real-marker");
+  expect_absent("persist.sys.yasvara.rkp_manufacturer");
+
+  for (const char* name : {"com.google.android.gms.unstable", "com.android.rkpdapp",
+                           "com.google.android.cameralite", "org.yasvara.laras"}) {
+    process(10000, name);
+    expect_property("ro.product.manufacturer", "Xiaomi", "Xiaomi");
+    expect_property("ro.product.manufacturer_for_attestation", "Xiaomi", "Xiaomi");
+  }
+
+  process(10000, "example.app");
+  set("persist.sys.yasvara.trickystore", "0");
+  expect_property("ro.product.manufacturer", "Xiaomi", "Xiaomi");
+
+  process(1000, "system_server");
+  expect_property("ro.product.manufacturer", "Xiaomi", "Xiaomi");
+  expect_property("persist.sys.yasvara.rkp_manufacturer", "Google", "Google");
+}
+
 static void pif_product_build_and_api_level_and_sys_markers() {
   set("persist.sys.yasvara.pif", "1");
   set("persist.sys.yasvara.pif.fingerprint", "google/caiman/caiman:16/BP22/134:user/release-keys");
@@ -733,14 +770,19 @@ static void pif_product_build_and_api_level_and_sys_markers() {
   expect_property("ro.board.api_level", "202404", "202404");
   expect_property("ro.llndk.api_level", "202404", "202404");
 
-  // When persist.sys.yasvara.pif.api_level is empty (e.g. Pixel 6a bluejay API 32),
-  // *.api_level falls back to persist.sys.yasvara.pif.first_api_level instead of leaking
-  // the host's YYYYMM vendor api_level.
+  // An empty api_level stays the real host value. Android 15+ ro.board/vendor/llndk
+  // .api_level is YYYYMM, so it must not be filled from first_api_level (an SDK int).
+  // resolveBoardApiLevel() and mapProp() in YasvaraSpoofEngine follow the same rule.
+  // An older profile that really is an SDK int puts that int in api_level explicitly.
   set("persist.sys.yasvara.pif.api_level", "");
-  expect_property("ro.vendor.api_level", "34", "34");
-  expect_property("ro.board.api_level", "34", "34");
-  expect_property("ro.llndk.api_level", "34", "34");
+  expect_property("ro.vendor.api_level", "202304", "202304");
+  expect_property("ro.board.api_level", "202304", "202304");
+  expect_property("ro.llndk.api_level", "202304", "202304");
+  expect_property("ro.vendor.first_api_level", "34", "34");
   set("persist.sys.yasvara.pif.api_level", "202404");
+  expect_property("ro.vendor.api_level", "202404", "202404");
+  expect_property("ro.board.api_level", "202404", "202404");
+  expect_property("ro.llndk.api_level", "202404", "202404");
 
   expect_absent("sys.yasvara.sensor_deny_gen");
   expect_absent("sys.yasvara.hentak.scan");
@@ -802,6 +844,7 @@ int main() {
   run("boot state real for system uids", boot_state_system);
   run("app identity follows uid after a pre-setuid root read", app_identity_after_root_read);
   run("fork after a warmed missing canonical value", fork_after_warmup);
+  run("RKP manufacturer follows TrickyStore while PIF is off", rkp_manufacturer_independent_of_pif);
   run("ro.product.build.*, first_api_level vs api_level, and sys.yasvara hiding",
       pif_product_build_and_api_level_and_sys_markers);
 #else

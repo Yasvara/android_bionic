@@ -52,17 +52,24 @@ bool read_process_name(char* out, size_t out_size) {
 // Hidden from every app process except the collector, so a plain getprop cannot reveal them.
 #define PIF_PREFIX "persist.sys.yasvara.pif."
 const char kEnabledProp[] = "persist.sys.yasvara.pif";
+const char kTrickyEnabledProp[] = "persist.sys.yasvara.trickystore";
+const char kRkpManufacturerProp[] = "persist.sys.yasvara.rkp_manufacturer";
 
 bool is_pif_staging(const char* name) {
   return strncmp(name, PIF_PREFIX, sizeof(PIF_PREFIX) - 1) == 0;
 }
 
-// Bitmask cached per PID: bit 0 = app_process, bit 1 = collector_process.
+bool is_rkp_manufacturer_staging(const char* name) {
+  return strcmp(name, kRkpManufacturerProp) == 0;
+}
+
+// Bitmask cached per PID: bit 0 = app_process, bit 1 = collector_process, bit 2 = rkp_mfg_exempt.
 // Reads /proc/self/cmdline at most ONCE per process lifetime across all Bionic hooks.
 enum ProcessRole : int {
   kRoleNone = 0,
   kRoleApp = 1 << 0,
   kRoleCollector = 1 << 1,
+  kRoleRkpMfgExempt = 1 << 2,
 };
 
 int resolve_process_role() {
@@ -94,7 +101,8 @@ int resolve_process_role() {
   if (!read_process_name(name, sizeof(name))) return kRoleNone;
   if (yasvara_cmdline_is_zygote(name) || yasvara_cmdline_is_placeholder(name)) return kRoleNone;
 
-  int role = kRoleApp | (yasvara_cmdline_is_collector(name) ? kRoleCollector : 0);
+  int role = kRoleApp | (yasvara_cmdline_is_collector(name) ? kRoleCollector : 0) |
+             (yasvara_cmdline_is_rkp_mfg_exempt(name) ? kRoleRkpMfgExempt : 0);
   atomic_store_explicit(&cached_role, role, memory_order_relaxed);
   atomic_store_explicit(&cached_pid, cur, memory_order_release);
   return role;
@@ -115,8 +123,16 @@ bool spoof_enabled() {
   return on != 0;
 }
 
+bool trickystore_enabled() {
+  char v[PROP_VALUE_MAX];
+  int len = yasvara_prop_raw_get(kTrickyEnabledProp, v);
+  if (len <= 0) return true;
+  return v[0] != '0';
+}
+
 // Name matching with the length computed once per lookup; literal sizes are compile-time,
 // so every comparison is a fixed-size memcmp the compiler inlines.
+// Templates: declare before use. C++ will not find them later in the namespace.
 template <size_t N>
 inline bool name_is(const char* name, size_t len, const char (&s)[N]) {
   return len == N - 1 && memcmp(name, s, N - 1) == 0;
@@ -128,6 +144,16 @@ inline bool name_starts(const char* name, size_t len, const char (&s)[N]) {
 template <size_t N>
 inline bool name_ends(const char* name, size_t len, const char (&s)[N]) {
   return len > N - 1 && memcmp(name + len - (N - 1), s, N - 1) == 0;
+}
+
+bool is_product_manufacturer_prop(const char* name, size_t len) {
+  if (name_is(name, len, "ro.product.manufacturer_for_attestation")) return true;
+  if (!name_starts(name, len, "ro.product.")) return false;
+  const char* dot = strrchr(name, '.');
+  if (!dot) return false;
+  const char* field = dot + 1;
+  size_t flen = len - static_cast<size_t>(field - name);
+  return name_is(field, flen, "manufacturer");
 }
 
 struct Str { const char* s; size_t len; };
@@ -389,10 +415,27 @@ static inline bool is_collector_process() {
   return (resolve_process_role() & kRoleCollector) != 0;
 }
 
+static inline bool is_rkp_mfg_exempt_process() {
+  return (resolve_process_role() & kRoleRkpMfgExempt) != 0;
+}
+
 namespace {
 
 bool name_valid(const char* name) {
   return name && reinterpret_cast<uintptr_t>(name) >= 0x1000;
+}
+
+// Keybox manufacturer for ordinary app processes. Follows TrickyStore, not the PIF
+// switch: Java applies the same value whenever TrickyStore is on, including with PIF off.
+// Collectors keep the PIF profile; camera, Photos, Snapchat, rkpdapp, and Laras stay real.
+const char* rkp_manufacturer_override(const char* name, size_t len, char* buffer, size_t size,
+                                     bool intern) {
+  if (is_collector_process() || is_rkp_mfg_exempt_process()) return nullptr;
+  if (!trickystore_enabled() || !is_product_manufacturer_prop(name, len)) return nullptr;
+  char scratch[YASVARA_PROP_OVERRIDE_MAX];
+  if (yasvara_prop_raw_get(kRkpManufacturerProp, scratch) <= 0) return nullptr;
+  if (buffer) strlcpy(buffer, scratch, size);
+  return intern ? intern_override_string(scratch) : buffer;
 }
 
 // Fixed and dynamic overrides for a spoofed app read. Dynamic values are formatted into
@@ -423,6 +466,8 @@ const char* story_override(const char* name, size_t len, char* buffer, size_t si
         return intern ? intern_override_string(scratch) : buffer;
       }
     }
+  } else if (const char* v = rkp_manufacturer_override(name, len, buffer, size, intern)) {
+    return v;
   }
   if (normalize_build_flavor_value(
           name, len, scratch, size < PROP_VALUE_MAX ? size : PROP_VALUE_MAX)) {
@@ -437,6 +482,8 @@ const char* story_override(const char* name, size_t len, char* buffer, size_t si
 bool yasvara_prop_should_hide(const char* name) {
   if (!yasvara_prop_may_intercept(name) || !yasvara_prop_is_app_process()) return false;
   if (is_pif_staging(name)) return !is_collector_process();
+  // The keybox manufacturer is libc input, not an app-visible property, with or without PIF.
+  if (is_rkp_manufacturer_staging(name)) return true;
   if (!spoof_enabled()) return false;
   return is_hidden_marker(name, strlen(name));
 }
@@ -452,6 +499,7 @@ YasvaraPropVerdict yasvara_prop_resolve(const char* name, char* buffer, const ch
   if (is_pif_staging(name)) {
     return is_collector_process() ? YASVARA_PROP_REAL : YASVARA_PROP_HIDDEN;
   }
+  if (is_rkp_manufacturer_staging(name)) return YASVARA_PROP_HIDDEN;
   const size_t len = strlen(name);
   const bool ro = name_starts(name, len, "ro.");
   if (spoof_enabled()) {
@@ -460,6 +508,10 @@ YasvaraPropVerdict yasvara_prop_resolve(const char* name, char* buffer, const ch
       *value = v;
       return YASVARA_PROP_OVERRIDDEN;
     }
+  } else if (const char* v =
+                 rkp_manufacturer_override(name, len, buffer, YASVARA_PROP_OVERRIDE_MAX, true)) {
+    *value = v;
+    return YASVARA_PROP_OVERRIDDEN;
   }
   return ro ? YASVARA_PROP_REAL_APP_RO : YASVARA_PROP_REAL;
 }
@@ -484,8 +536,17 @@ bool yasvara_prop_should_spoof(const char* name, char* value) {
     value[0] = '\0';
     return true;
   }
-  if (!spoof_enabled()) return false;
+  if (is_rkp_manufacturer_staging(name)) {
+    value[0] = '\0';
+    return true;
+  }
   const size_t len = strlen(name);
+  if (!spoof_enabled()) {
+    const char* v = rkp_manufacturer_override(name, len, value, PROP_VALUE_MAX, false);
+    if (!v) return false;
+    if (v != value) strlcpy(value, v, PROP_VALUE_MAX);
+    return true;
+  }
   if (is_hidden_marker(name, len)) {
     value[0] = '\0';
     return true;
