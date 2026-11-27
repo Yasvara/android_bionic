@@ -26,46 +26,15 @@
  * SUCH DAMAGE.
  */
 
-#include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
 
 #include "private/bionic_fdtrack.h"
 #include "private/bionic_fortify.h"
-#include "yasvara_adb_hide.h"
-#include "yasvara_policy_hide.h"
 
 extern "C" int __openat(int, const char*, int, int);
-
-static inline bool yasvara_may_intercept_open(int dirfd, const char* pathname) {
-  if (__predict_false(!pathname || reinterpret_cast<uintptr_t>(pathname) < 0x1000)) return false;
-  char c0 = pathname[0];
-  if (c0 == '/') {
-    char c1 = pathname[1];
-    if (c1 == 'p' || c1 == 's' || c1 == 'v' || c1 == 'o' || c1 == 'e') return true;
-    return c1 == 'd' && pathname[2] == 'e' && pathname[3] == 'v' &&
-           pathname[4] == '/' && pathname[5] == 's';
-  }
-  return dirfd != AT_FDCWD && (c0 == 'm' || c0 == 's');
-}
-
-// App processes cannot read the SELinux policy documents (see yasvara_policy_hide.h), and the
-// init adbd socket surfaces read as absent while the boot story says adbd stopped (see
-// yasvara_adb_hide.h).
-static inline bool yasvara_policy_denied(const char* pathname, int flags) {
-  if (yasvara_policy_should_deny(pathname, flags)) {
-    errno = ENOENT;
-    return true;
-  }
-  if (yasvara_adb_open_absent(pathname)) {
-    errno = ENOENT;
-    return true;
-  }
-  return false;
-}
 
 static inline int force_O_LARGEFILE(int flags) {
 #if defined(__LP64__)
@@ -77,19 +46,6 @@ static inline int force_O_LARGEFILE(int flags) {
 
 static inline bool needs_mode(int flags) {
   return ((flags & O_CREAT) == O_CREAT) || ((flags & O_TMPFILE) == O_TMPFILE);
-}
-
-static inline int yasvara_openat_internal(
-    int dirfd, const char* pathname, int flags, mode_t mode) {
-  if (yasvara_may_intercept_open(dirfd, pathname)) {
-    if (yasvara_policy_denied(pathname, flags)) return -1;
-  }
-  int fd = __openat(dirfd, pathname, force_O_LARGEFILE(flags), mode);
-  if (fd != -1) {
-    yasvara_adb_open_record(fd, pathname);
-    yasvara_policy_open_record(fd, pathname);
-  }
-  return fd;
 }
 
 int creat(const char* pathname, mode_t mode) {
@@ -105,13 +61,13 @@ int open(const char* pathname, int flags, ...) {
     mode = static_cast<mode_t>(va_arg(args, int));
     va_end(args);
   }
-  return FDTRACK_CREATE(yasvara_openat_internal(AT_FDCWD, pathname, flags, mode));
+  return FDTRACK_CREATE(__openat(AT_FDCWD, pathname, force_O_LARGEFILE(flags), mode));
 }
 __strong_alias(open64, open);
 
 int __open_2(const char* pathname, int flags) {
   if (needs_mode(flags)) __fortify_fatal("open: called with O_CREAT/O_TMPFILE but no mode");
-  return FDTRACK_CREATE_NAME("open", yasvara_openat_internal(AT_FDCWD, pathname, flags, 0));
+  return FDTRACK_CREATE_NAME("open", __openat(AT_FDCWD, pathname, force_O_LARGEFILE(flags), 0));
 }
 
 int openat(int fd, const char *pathname, int flags, ...) {
@@ -122,16 +78,11 @@ int openat(int fd, const char *pathname, int flags, ...) {
     mode = static_cast<mode_t>(va_arg(args, int));
     va_end(args);
   }
-  return FDTRACK_CREATE_NAME("openat", yasvara_openat_internal(fd, pathname, flags, mode));
+  return FDTRACK_CREATE_NAME("openat", __openat(fd, pathname, force_O_LARGEFILE(flags), mode));
 }
 __strong_alias(openat64, openat);
 
 int __openat_2(int fd, const char* pathname, int flags) {
   if (needs_mode(flags)) __fortify_fatal("open: called with O_CREAT/O_TMPFILE but no mode");
-  return FDTRACK_CREATE_NAME("openat", yasvara_openat_internal(fd, pathname, flags, 0));
-}
-
-extern "C" __LIBC_HIDDEN__ long __yasvara_syscall_openat(
-    int dirfd, const char* pathname, int flags, int mode) {
-  return yasvara_openat_internal(dirfd, pathname, flags, static_cast<mode_t>(mode));
+  return FDTRACK_CREATE_NAME("openat", __openat(fd, pathname, force_O_LARGEFILE(flags), 0));
 }

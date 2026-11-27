@@ -41,8 +41,6 @@
 #include "private/bionic_fortify.h"
 #include "private/ErrnoRestorer.h"
 #include "private/ScopedPthreadMutexLocker.h"
-#include "yasvara_adb_hide.h"
-#include "yasvara_policy_hide.h"
 
 extern "C" int __getdents64(unsigned int, dirent*, unsigned int);
 
@@ -108,19 +106,10 @@ DIR* opendir(const char* path) {
 
 static bool __fill_DIR(DIR* d) {
   CHECK_DIR(d);
-  int rc;
-  do {
-    rc = TEMP_FAILURE_RETRY(__getdents64(d->fd_, d->buff_, sizeof(d->buff_)));
-    if (rc <= 0) {
-      return false;
-    }
-    // App-facing directory views stay aligned with the stopped-adbd story: the init adbd
-    // socket entries that init would have unlinked are dropped before they reach callers.
-    rc = static_cast<int>(yasvara_adb_getdents_filter(d->fd_, d->buff_, static_cast<size_t>(rc)));
-    if (rc > 0) {
-      rc = static_cast<int>(yasvara_policy_getdents_filter(d->fd_, d->buff_, static_cast<size_t>(rc)));
-    }
-  } while (rc == 0);
+  int rc = TEMP_FAILURE_RETRY(__getdents64(d->fd_, d->buff_, sizeof(d->buff_)));
+  if (rc <= 0) {
+    return false;
+  }
   d->available_bytes_ = rc;
   d->next_ = d->buff_;
   return true;

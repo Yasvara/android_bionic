@@ -40,55 +40,9 @@ ENTRY(syscall)
     mov x4, x5
     mov x5, x6
 
-    cmp x8, #__NR_openat
-    b.eq .Lopenat_intercept
-
-.Ldo_svc:
     // Make the system call.
     svc #0
     DO_SYSCALL_RETURN
-
-.Lopenat_intercept:
-    cmp x1, #0x1000
-    b.lo .Ldo_svc
-    ldrb w9, [x1]
-    cmp w9, #'/'
-    b.ne .Lcheck_rel_openat
-    ldrb w9, [x1, #1]
-    cmp w9, #'d'
-    b.eq .Lcheck_dev_socket
-    sub w10, w9, #'e'
-    cmp w10, #17               // 'v' - 'e' == 17
-    b.hi .Ldo_svc
-    mov w11, #0x4c01           // bitmask for {'e','o','p','s','v'}: 0x24c01
-    movk w11, #0x2, lsl #16
-    lsr w11, w11, w10
-    tbz w11, #0, .Ldo_svc
-    b __yasvara_syscall_openat
-
-.Lcheck_dev_socket:
-    ldrb w9, [x1, #2]
-    cmp w9, #'e'               // rejects "/data/..." and "/d\0" safely at index 2
-    b.ne .Ldo_svc
-    ldrb w9, [x1, #3]
-    cmp w9, #'v'
-    b.ne .Ldo_svc
-    ldrb w9, [x1, #4]
-    cmp w9, #'/'
-    b.ne .Ldo_svc
-    ldrb w9, [x1, #5]
-    cmp w9, #'s'               // matches "/dev/s..." ("/dev/socket*")
-    b.eq __yasvara_syscall_openat
-    b .Ldo_svc
-
-.Lcheck_rel_openat:
-    cmn w0, #100               // AT_FDCWD == -100
-    b.eq .Ldo_svc
-    cmp w9, #'m'
-    b.eq __yasvara_syscall_openat
-    cmp w9, #'s'
-    b.eq __yasvara_syscall_openat
-    b .Ldo_svc
 END(syscall)
 
 NOTE_GNU_PROPERTY()

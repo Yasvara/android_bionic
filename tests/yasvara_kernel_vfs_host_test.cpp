@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
+typedef uint8_t u8;
 typedef uint32_t u32;
 typedef uint64_t u64;
 
@@ -77,6 +78,9 @@ void test_vma_marker_matching() {
       "libSandHook_arm64.so",
       "LIBPINE.SO",
       "/data/user/0/pkg/cache/xposed_dir/helper.so",
+      "/system_ext/lib64/libyasvara_kait.so",
+      "/system_ext/framework/yasvara-kait.jar",
+      "/system_ext/framework/oat/arm64/yasvara-kait.odex",
   };
   for (const char* s : forbidden) {
     assert(yasvara_is_forbidden_vma_str_n(s, 4096));
@@ -89,6 +93,9 @@ void test_vma_marker_matching() {
       "/system/lib64/libart.so",
       "/apex/com.android.runtime/lib64/bionic/libc.so",
       "/data/app/~~abc==/com.google.android.gms-xyz/oat/arm64/base.odex",
+      "/data/app/~~xyz==/com.shopee.id-1/lib/arm64/libshpssdk_bank.so",
+      "/product/overlay/GoogleWebViewOverlay/GoogleWebViewOverlay.apk",
+      "/product/overlay/GmsConfigOverlay/GmsConfigOverlay.apk",
       "[vdso]",
       "[anon:dalvik-jit-code-cache]",
       "xpose",      // 1 char too short
@@ -169,6 +176,64 @@ void test_mount_filtering_and_ro() {
   assert(!yasvara_should_hide_mount_parts("functionfs", "/", "/dev/usb-ffs/adb", "adb"));
   assert(!yasvara_should_hide_mount_parts("f2fs", "/", "/data", "/dev/block/dm-50"));
 
+  // Fast mount-visibility resolution for fdinfo / statx / stat st_dev / maps / mountinfo parent:
+  // Mirrors live overlayfs topology on onyx (system=82->59, system_ext=71->70, vendor=75->74,
+  // firmware_mnt=143 parent 75->74).
+  struct SimMount {
+    int mnt_id;
+    u64 mnt_id_unique;
+    u32 s_dev;
+    const char* fstype;
+    const char* devname;
+    const char* root_name;
+    const char* mp_name;
+    bool mp_is_parent_root;
+    const SimMount* parent;
+  };
+  auto resolve_visible = [](const SimMount* orig, bool* redirected, bool* same_root) {
+    const SimMount* cur = orig;
+    *same_root = true;
+    for (int depth = 0; depth < 32; ++depth) {
+      if (!yasvara_is_mount_hidden_fast(cur->fstype, cur->devname, cur->root_name, cur->mp_name)) {
+        break;
+      }
+      if (!cur->parent || cur->parent == cur) break;
+      if (!cur->mp_is_parent_root) *same_root = false;
+      cur = cur->parent;
+    }
+    *redirected = (cur != orig);
+    return cur;
+  };
+
+  SimMount root_erofs = {59, 5900, 0xfe04, "erofs", "/dev/block/dm-4", "/", "/", true, nullptr};
+  root_erofs.parent = &root_erofs;
+  SimMount sys_ovl = {82, 8200, 0x0019, "overlay", "overlay", "/", "system", false, &root_erofs};
+  SimMount sysext_erofs = {70, 7000, 0xfe05, "erofs", "/dev/block/dm-5", "/", "system_ext", false, &root_erofs};
+  SimMount sysext_ovl = {71, 7100, 0x001c, "overlay", "overlay", "/", "system_ext", true, &sysext_erofs};
+  SimMount vendor_erofs = {74, 7400, 0xfe06, "erofs", "/dev/block/dm-6", "/", "vendor", false, &root_erofs};
+  SimMount vendor_ovl = {75, 7500, 0x0022, "overlay", "overlay", "/", "vendor", true, &vendor_erofs};
+  SimMount vendor_fw = {143, 14300, 0x1032b, "vfat", "/dev/block/sde40", "/", "firmware_mnt", false, &vendor_ovl};
+  SimMount data_f2fs = {95, 9500, 0xfe32, "f2fs", "/dev/block/dm-50", "/", "data", false, &root_erofs};
+
+  bool redir = false, same_root = false;
+  // /system/framework/framework.jar on hidden overlay 82 -> visible root erofs 59 (not mount root).
+  const SimMount* vis_sys = resolve_visible(&sys_ovl, &redir, &same_root);
+  assert(redir && !same_root && vis_sys->mnt_id == 59 && vis_sys->mnt_id_unique == 5900 && vis_sys->s_dev == 0xfe04);
+
+  // /system_ext/priv-app on hidden overlay 71 -> visible system_ext erofs 70 (still mount root).
+  const SimMount* vis_sysext = resolve_visible(&sysext_ovl, &redir, &same_root);
+  assert(redir && same_root && vis_sysext->mnt_id == 70 && vis_sysext->s_dev == 0xfe05);
+
+  // /vendor/firmware_mnt (143) itself is visible, while its hidden overlay parent 75 -> 74.
+  const SimMount* vis_fw = resolve_visible(&vendor_fw, &redir, &same_root);
+  assert(!redir && vis_fw->mnt_id == 143);
+  const SimMount* vis_fw_parent = resolve_visible(vendor_fw.parent, &redir, &same_root);
+  assert(redir && vis_fw_parent->mnt_id == 74 && vis_fw_parent->mnt_id_unique == 7400);
+
+  // Normal visible /data mount stays untouched.
+  const SimMount* vis_data = resolve_visible(&data_f2fs, &redir, &same_root);
+  assert(!redir && vis_data->mnt_id == 95 && vis_data->s_dev == 0xfe32);
+
   // System partition ro normalization targets.
   const char* ro_targets[] = {
       "/", "/system", "/system/apex", "/vendor", "/product",
@@ -222,6 +287,190 @@ void test_statfs_normalization() {
   assert(ext4_st.f_flags == (ST_VALID | ST_NOATIME));
 }
 
+// Mirrors yasvara_dentry_maybe_hidden() in kernel/include/linux/yasvara_hide.h:
+// proves EVERY path matched by yasvara_match_hidden_path() ALSO passes the kernel RCU
+// dentry prefilter (eliminates silent fast-path false-green blind spots!).
+bool sim_rcu_prefilter_hidden(const char* path) {
+  const char* slash = strrchr(path, '/');
+  if (!slash) return false;
+  const char* leaf = slash + 1;
+  if (yasvara_leaf_name_maybe_hidden_n(leaf, strlen(leaf))) return true;
+  // Walk up parent and grandparent component names.
+  const char* cur_end = slash;
+  for (int depth = 0; depth < 2 && cur_end > path; ++depth) {
+    const char* p = cur_end - 1;
+    while (p > path && *p != '/') --p;
+    const char* comp = (*p == '/') ? p + 1 : p;
+    size_t clen = static_cast<size_t>(cur_end - comp);
+    if (yasvara_parent_name_maybe_hidden_n(comp, clen)) return true;
+    cur_end = p;
+  }
+  return false;
+}
+
+bool sim_rcu_prefilter_hide_dir(const char* path) {
+  size_t len = strlen(path);
+  while (len > 1 && path[len - 1] == '/') --len;
+  size_t start = len;
+  while (start > 0 && path[start - 1] != '/') --start;
+  return yasvara_dir_name_maybe_hidden_n(path + start, len - start);
+}
+
+void test_hidden_paths_and_dirents_and_jdwp() {
+  // Policy & ROM paths
+  const char* policy_paths[] = {
+      "/sys/fs/selinux/policy",
+      "/sys/fs/selinux/policy.cil",
+      "/sys/fs/selinux/policy-34",
+      "/vendor/etc/selinux/vendor_sepolicy.cil",
+      "/vendor/etc/selinux/plat_pub_versioned.cil",
+      "/system/vendor/etc/selinux/vendor_sepolicy.cil",
+      "/odm/etc/selinux/precompiled_sepolicy",
+      "/vendor/odm/etc/selinux/precompiled_sepolicy",
+      "/system/addon.d",
+      "/system/addon.d/50-yasvara.sh",
+      "/system/framework/org.lineageos.platform.jar",
+      "/system_ext/framework/org.lineageos.platform.jar",
+      "/system/system_ext/framework/org.lineageos.platform.jar",
+      "/product/framework/org.lineageos.platform-res.apk",
+      "/system/product/framework/org.lineageos.platform-res.apk",
+      "/system/framework/oat/arm64/org.lineageos.platform.odex",
+      "/system/etc/permissions/org.lineageos.platform.xml",
+      "/product/overlay/LineageSettingsProviderOverlay.apk",
+      "/system/product/overlay/LineageSystemUIOverlay.apk",
+      "/system_ext/overlay/LineageOverlay.apk",
+      "/system/system_ext/overlay/LineageOverlay.apk",
+      "/system_ext/bin/adb_root",
+      "/system/system_ext/bin/adb_root",
+      "/sys/kernel/yasvara_hide",
+      "/sys/kernel/yasvara_hide/switch",
+      "/system_ext/bin/yasvara_zygisk_companion",
+      "/system/system_ext/bin/yasvara_zygisk_companion",
+      "/system_ext/bin/yasvara_su_bench",
+      "/system/system_ext/bin/yasvara_su_bench",
+      "/system_ext/lib64/libyasvara_zygisk.so",
+      "/system/system_ext/lib64/libyasvara_zygisk.so",
+      "/system_ext/etc/init/init.yasvara-system_ext.rc",
+      "/system/system_ext/etc/init/init.yasvara-system_ext.rc",
+  };
+  for (const char* p : policy_paths) {
+    assert(yasvara_match_hidden_path(p) == YASVARA_HIDE_PATH_POLICY);
+    assert(sim_rcu_prefilter_hidden(p));
+  }
+
+  // Kait runtime artifacts hidden from apps on open/stat when Kait/maps switch is idle (L3).
+  const char* kait_idle_paths[] = {
+      "/system_ext/lib64/libyasvara_kait.so",
+      "/system/system_ext/lib64/libyasvara_kait.so",
+      "/system_ext/framework/yasvara-kait.jar",
+      "/system/system_ext/framework/yasvara-kait.jar",
+      "/system_ext/framework/oat/arm64/yasvara-kait.odex",
+      "/system/system_ext/framework/oat/arm64/yasvara-kait.vdex",
+  };
+  for (const char* p : kait_idle_paths) {
+    assert(yasvara_match_hidden_path(p) == YASVARA_HIDE_PATH_KAIT_IDLE);
+    assert(sim_rcu_prefilter_hidden(p));
+  }
+
+  // ADB socket paths
+  assert(yasvara_match_hidden_path("/dev/socket/adbd") == YASVARA_HIDE_PATH_ADB);
+  assert(sim_rcu_prefilter_hidden("/dev/socket/adbd"));
+  assert(yasvara_match_hidden_path("/dev/socket/adbd.secure") == YASVARA_HIDE_PATH_ADB);
+  assert(sim_rcu_prefilter_hidden("/dev/socket/adbd.secure"));
+
+  // Legitimate / boundary paths must never match
+  const char* visible_paths[] = {
+      nullptr,
+      "",
+      "policy",
+      "/sys/fs/selinux/",
+      "/sys/fs/selinux/policyvers",
+      "/sys/fs/selinux/policy_capabilities",
+      "/sys/fs/selinux/policyx",
+      "/sys/kernel/notes",
+      "/sys/kernel/yasvara_hidex",
+      "/vendor/etc/selinux/",
+      "/odm/etc/selinux/",
+      "/dev/socket",
+      "/dev/socket/logd",
+      "/dev/socket/adbdx",
+      "/system/framework/framework.jar",
+      "/system_ext/lib64/libgui.so",
+      "/system_ext/framework/services.jar",
+      "/system_ext/etc/init/hwservicemanager.rc",
+      "/product/overlay/NavigationBarMode3ButtonOverlay.apk",
+      "/product/overlay/GoogleWebViewOverlay/GoogleWebViewOverlay.apk",
+      "/product/overlay/GmsConfigOverlay/GmsConfigOverlay.apk",
+      "/data/user/0/com.shopee.id/files/mmkv/shopee_user_session",
+      "/proc/self/cmdline",
+  };
+  for (const char* p : visible_paths) {
+    assert(yasvara_match_hidden_path(p) == YASVARA_HIDE_PATH_NONE);
+  }
+
+  // Directory classification & bounded (non-NUL-terminated) dirent filtering + RCU dir prefilter
+  const char* hide_dirs[] = {
+      "/dev/socket", "/dev/socket/", "/system", "/vendor/etc/selinux", "/odm/etc/selinux/",
+      "/sys/fs/selinux", "/sys/kernel", "/system_ext/bin", "/system_ext/lib64",
+      "/system_ext/framework", "/system_ext/etc/init", "/product/overlay",
+      "/system/etc/permissions",
+  };
+  for (const char* d : hide_dirs) {
+    assert(yasvara_classify_hide_dir_path(d) != YASVARA_DIR_NONE);
+    assert(sim_rcu_prefilter_hide_dir(d));
+  }
+  assert(yasvara_classify_hide_dir_path("/dev/socket") == YASVARA_DIR_DEV_SOCKET);
+  assert(yasvara_classify_hide_dir_path("/dev/socket/") == YASVARA_DIR_DEV_SOCKET);
+  assert(yasvara_classify_hide_dir_path("/system") == YASVARA_DIR_SYSTEM_ROOT);
+  assert(yasvara_classify_hide_dir_path("/vendor/etc/selinux") == YASVARA_DIR_SELINUX_ETC);
+  assert(yasvara_classify_hide_dir_path("/odm/etc/selinux/") == YASVARA_DIR_SELINUX_ETC);
+  assert(yasvara_classify_hide_dir_path("/sys/fs/selinux") == YASVARA_DIR_SELINUX_FS);
+  assert(yasvara_classify_hide_dir_path("/sys/kernel") == YASVARA_DIR_SYS_KERNEL);
+  assert(yasvara_classify_hide_dir_path("/system_ext/bin") == YASVARA_DIR_SYSTEM_EXT_BIN);
+  assert(yasvara_classify_hide_dir_path("/system_ext/lib64") == YASVARA_DIR_SYSTEM_EXT_LIB64);
+  assert(yasvara_classify_hide_dir_path("/system_ext/framework") == YASVARA_DIR_FRAMEWORK);
+  assert(yasvara_classify_hide_dir_path("/system_ext/etc/init") == YASVARA_DIR_SYSTEM_EXT_INIT);
+  assert(yasvara_classify_hide_dir_path("/data/local/tmp") == YASVARA_DIR_NONE);
+
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_ETC, ".", 1));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_ETC, "..", 2));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_ETC, "vendor_sepolicy.cil", 19));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_SOCKET, "adbdXXX", 4));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_SOCKET, "adbdx", 5));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_SOCKET, "adbd.secure", 11));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_SOCKET, "logd", 4));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_ROOT, "addon.d", 7));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_ROOT, "bin", 3));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_FS, "policy", 6));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_FS, "policy.cil", 10));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_FS, "policyvers", 10));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_FS, "policy_capabilities", 19));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYS_KERNEL, "yasvara_hide", 12));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SYS_KERNEL, "kexec_loaded", 12));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_BIN, "adb_root", 8));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_BIN, "yasvara_zygisk_companion", 24));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_BIN, "yasvara_su_bench", 16));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_BIN, "sh", 2));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_LIB64, "libyasvara_zygisk.so", 20));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_LIB64, "libyasvara_kait.so", 18));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_LIB64, "libgui.so", 9));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_FRAMEWORK, "yasvara-kait.jar", 16));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_FRAMEWORK, "services.jar", 12));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_INIT, "init.yasvara-system_ext.rc", 26));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_INIT, "hwservicemanager.rc", 19));
+
+  // Abstract @jdwp-control AF_UNIX matcher
+  const char jdwp[] = "\0jdwp-control";
+  const char other[] = "\0jdwp-controX";
+  const char longer[] = "\0jdwp-control2";
+  assert(yasvara_is_jdwp_control_bytes(1, jdwp, 2 + 13, 2));
+  assert(!yasvara_is_jdwp_control_bytes(2, jdwp, 2 + 13, 2));
+  assert(!yasvara_is_jdwp_control_bytes(1, jdwp, 2 + 12, 2));
+  assert(!yasvara_is_jdwp_control_bytes(1, other, 2 + 13, 2));
+  assert(!yasvara_is_jdwp_control_bytes(1, longer, 2 + 14, 2));
+  assert(!yasvara_is_jdwp_control_bytes(1, nullptr, 2 + 13, 2));
+}
+
 }  // namespace
 
 int main() {
@@ -230,6 +479,7 @@ int main() {
   test_smap_exec_folding();
   test_mount_filtering_and_ro();
   test_statfs_normalization();
+  test_hidden_paths_and_dirents_and_jdwp();
   printf("PASS: yasvara_kernel_vfs_host_test\n");
   return 0;
 }

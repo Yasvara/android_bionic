@@ -16,11 +16,9 @@
 
 #include "private/NetdClientDispatch.h"
 
-#include <errno.h>
 #include <sys/socket.h>
 
 #include "private/bionic_fdtrack.h"
-#include "yasvara_adb_hide.h"
 
 extern "C" int __accept4(int, sockaddr*, socklen_t*, int);
 extern "C" int __connect(int, const sockaddr*, socklen_t);
@@ -55,12 +53,6 @@ int accept4(int fd, sockaddr* addr, socklen_t* addr_length, int flags) {
 }
 
 int connect(int fd, const sockaddr* addr, socklen_t addr_length) {
-    // Refuse the abstract JDWP control listener for app processes while the boot story says
-    // adbd stopped; a missing abstract listener reads as ECONNREFUSED (yasvara_adb_hide.h).
-    if (yasvara_adb_connect_refused(addr, addr_length)) {
-        errno = ECONNREFUSED;
-        return -1;
-    }
     return __netdClientDispatch.connect(fd, addr, addr_length);
 }
 

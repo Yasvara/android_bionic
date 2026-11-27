@@ -156,33 +156,35 @@ def main():
             ])
             run([str(executable)])
 
-            adb_executable = work / ("adb_hooked" if hooked else "adb_unhooked")
-            run(common + sanitizers + ["-DYASVARA_HOST_TEST", "-Wl,--gc-sections",
-                "-pthread", str(tests / "yasvara_adb_host_test.cpp"),
-                str(bionic_a), "-o", str(adb_executable),
-            ])
-            run([str(adb_executable)])
+        # Shared kernel VFS/procfs/policy/ADB hiding matcher suite.
+        executable = work / "kernel_vfs_test"
+        run(common + sanitizers + [
+            "-pthread", str(tests / "yasvara_kernel_vfs_host_test.cpp"),
+            "-o", str(executable),
+        ])
+        run([str(executable)])
 
-        # Hook-independent suites covering policy and shared kernel VFS/procfs matchers.
-        for name, sources, extra_link in (
-            ("kernel_vfs", [str(tests / "yasvara_kernel_vfs_host_test.cpp")], []),
-            ("policy", [str(tests / "yasvara_policy_host_test.cpp")],
-             ["-DYASVARA_HOST_TEST", "-Wl,--gc-sections", str(bionic_a)]),
+        # Verify ALL legacy userspace VFS/policy/ADB hooks stay decommissioned in Bionic.
+        for rel in (
+            "libc/bionic/open.cpp",
+            "libc/bionic/dirent.cpp",
+            "libc/bionic/faccessat.cpp",
+            "libc/bionic/NetdClientDispatch.cpp",
+            "libc/bionic/sys_statfs.cpp",
+            "libc/arch-arm64/bionic/syscall.S",
         ):
-            executable = work / (name + "_test")
-            run(common + sanitizers + ["-pthread", *sources, *extra_link, "-o", str(executable)])
-            run([str(executable)])
-
-        # Verify legacy userspace memfd/statfs hooks stay decommissioned in Bionic.
-        open_cpp = (bionic / "libc/bionic/open.cpp").read_text(encoding="utf-8")
-        statfs_cpp = (bionic / "libc/bionic/sys_statfs.cpp").read_text(encoding="utf-8")
-        assert "yasvara_open_filtered_maps" not in open_cpp, "open.cpp still hooks maps"
-        assert "yasvara_open_filtered_mounts" not in open_cpp, "open.cpp still hooks mounts"
-        assert "yasvara_normalize_statfs" not in statfs_cpp, "sys_statfs.cpp still hooks statfs"
+            text = (bionic / rel).read_text(encoding="utf-8")
+            assert "yasvara_" not in text, f"{rel} still contains userspace yasvara hook!"
+        for removed in (
+            "libc/bionic/yasvara_policy_hide.cpp",
+            "libc/bionic/yasvara_policy_hide.h",
+            "libc/bionic/yasvara_adb_hide.cpp",
+            "libc/bionic/yasvara_adb_hide.h",
+        ):
+            assert not (bionic / removed).exists(), f"decommissioned file still exists: {removed}"
 
         # Inspect standalone production objects (C++ shims AND #![no_std] Rust bionic object!).
-        for source in ("yasvara_prop_hide", "yasvara_policy_hide", "yasvara_adb_hide",
-                       "system_property_api"):
+        for source in ("yasvara_prop_hide", "system_property_api"):
             obj = work / (source + ".o")
             run(common + ["-DYASVARA_PROP_HOOK", "-fno-exceptions", "-fno-rtti", "-c",
                           str(bionic / "libc/bionic" / (source + ".cpp")), "-o", str(obj)])

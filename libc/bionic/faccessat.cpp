@@ -30,9 +30,6 @@
 #include <unistd.h>
 #include <errno.h>
 
-#include "yasvara_adb_hide.h"
-#include "yasvara_policy_hide.h"
-
 extern "C" int __faccessat(int, const char*, int);
 
 int faccessat(int dirfd, const char* pathname, int mode, int flags) {
@@ -56,11 +53,6 @@ int faccessat(int dirfd, const char* pathname, int mode, int flags) {
     // We could use faccessat2(2) from Linux 5.8, but since we don't want the
     // first feature and don't need the second, we just reject such requests.
     errno = EINVAL;
-    return -1;
-  }
-
-  if (yasvara_policy_stat_should_deny(pathname) || yasvara_adb_stat_absent(pathname, dirfd)) {
-    errno = ENOENT;
     return -1;
   }
 

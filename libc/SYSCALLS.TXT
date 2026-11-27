@@ -162,8 +162,8 @@ __openat:openat(int, const char*, int, mode_t) all
 __faccessat:faccessat(int, const char*, int)  all
 __fchmodat:fchmodat(int, const char*, mode_t)  all
 fchownat(int, const char*, uid_t, gid_t, int)  all
-__fdstatat_raw:fstatat64(int, const char*, struct stat*, int)   lp32
-__fdstatat_raw:newfstatat(int, const char*, struct stat*, int)  lp64
+fstatat64|fstatat:fstatat64(int, const char*, struct stat*, int)   lp32
+fstatat64|fstatat:newfstatat(int, const char*, struct stat*, int)  lp64
 linkat(int, const char*, int, const char*, int)  all
 mkdirat(int, const char*, mode_t)  all
 mknodat(int, const char*, mode_t, dev_t)  all

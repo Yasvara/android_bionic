@@ -831,6 +831,114 @@ static void stealth_independent_of_pif_yield() {
   expect_property("ro.product.model", "Pixel 9 Pro", "Pixel 9 Pro");
   expect_property("ro.build.host", "android-build", "android-build");
 }
+
+// Per-app YasvaraSpoofProfiles alignment: packages listed in persist.sys.yasvara.rkp_exempt.0..7
+// must NOT have ro.product.*.manufacturer overwritten with rkp_manufacturer, and the staging
+// properties themselves must stay hidden from apps even when stealth=0.
+static void rkp_manufacturer_per_app_spoof_exemptions() {
+  set("persist.sys.yasvara.stealth", "0");
+  set("persist.sys.yasvara.trickystore", "1");
+  set("persist.sys.yasvara.rkp_manufacturer", "nubia");
+  set("persist.sys.yasvara.rkp_exempt.0", "com.mobile.legends,com.netflix.mediaclient");
+  set("persist.sys.yasvara.rkp_exempt.1", "com.tencent.ig");
+  set("ro.product.manufacturer", "Xiaomi");
+  set("ro.product.vendor.manufacturer", "Xiaomi");
+
+  // Assigned game (main + sub-process truncated at ':') stays exempt from rkp_manufacturer.
+  process(10123, "com.mobile.legends");
+  expect_property("ro.product.manufacturer", "Xiaomi", "Xiaomi");
+  expect_property("ro.product.vendor.manufacturer", "Xiaomi", "Xiaomi");
+  expect_absent("persist.sys.yasvara.rkp_exempt.0");
+  expect_absent("persist.sys.yasvara.rkp_manufacturer");
+
+  process(10124, "com.tencent.ig");
+  expect_property("ro.product.manufacturer", "Xiaomi", "Xiaomi");
+
+  // Unassigned normal app still aligns with RKP keybox manufacturer.
+  process(10125, "com.example.bank");
+  expect_property("ro.product.manufacturer", "nubia", "nubia");
+  expect_property("ro.product.vendor.manufacturer", "nubia", "nubia");
+  expect_absent("persist.sys.yasvara.rkp_exempt.0");
+}
+
+// Realistic Shopee/SeaBank (main + isolated worker u0_i12) and Duck Detector property audit:
+// verifies L6 boottime hiding (ro.boottime.adb_root & ro.boottime.yasvara_*) plus full
+// green/locked/non-debuggable/RKP-aligned story while system_server keeps real values.
+static void shopee_and_duck_detector_boottime_and_stealth_audit() {
+  set("persist.sys.yasvara.pif", "1");
+  set("persist.sys.yasvara.stealth", "1");
+  set("persist.sys.yasvara.trickystore", "1");
+  set("persist.sys.yasvara.rkp_manufacturer", "nubia");
+  set("ro.product.manufacturer", "Xiaomi");
+  set("ro.boot.verifiedbootstate", "orange");
+  set("ro.boot.vbmeta.device_state", "unlocked");
+  set("ro.boot.flash.locked", "0");
+  set("ro.debuggable", "1");
+  set("ro.build.tags", "test-keys");
+  set("ro.build.flavor", "yasvara_onyx-userdebug");
+  set("init.svc.adbd", "running");
+  set("init.svc_debug_pid.adbd", "2241");
+  set("ro.boottime.adbd", "5160467064");
+  set("persist.adb.tls_server.enable", "1");
+  set("persist.adb.wifi.guid", "adb-cf49eff5-TCi0xi");
+  set("sys.usb.state", "mtp,adb");
+  set("vendor.usb.config", "adb");
+  set("persist.vendor.usb.config", "diag,serial_cdev,rmnet,dpl,qdss,adb");
+  set("dev.mnt.blk.mnt.scratch", "sda33");
+  set("dev.mnt.dev.mnt.scratch", "dm-7");
+  set("dev.mnt.rootdisk.mnt.scratch", "sda");
+  set("dev.mnt.blk.data", "sda34");
+  set("ro.boottime.init", "410000000");
+  set("ro.boottime.zygote", "2100000000");
+  set("ro.boottime.adb_root", "2350000000");
+  set("ro.boottime.yasvara_sessiond", "2400000000");
+  set("ro.boottime.yasvara_rootd", "2450000000");
+
+  struct ProbeProc {
+    uid_t uid;
+    const char* name;
+  };
+  for (const ProbeProc& p : {ProbeProc{10342, "com.shopee.id"},
+                             ProbeProc{99012, "com.shopee.id:wvvvuvww_bank"},
+                             ProbeProc{10205, "com.eltavine.duckdetector"}}) {
+    process(p.uid, p.name);
+    expect_absent("ro.boottime.adb_root");
+    expect_absent("ro.boottime.adbd");
+    expect_absent("init.svc_debug_pid.adbd");
+    expect_absent("persist.adb.tls_server.enable");
+    expect_absent("persist.adb.wifi.guid");
+    expect_absent("dev.mnt.blk.mnt.scratch");
+    expect_absent("dev.mnt.dev.mnt.scratch");
+    expect_absent("dev.mnt.rootdisk.mnt.scratch");
+    expect_absent("ro.boottime.yasvara_sessiond");
+    expect_absent("ro.boottime.yasvara_rootd");
+    expect_property("dev.mnt.blk.data", "sda34", "sda34");
+    expect_property("ro.boottime.init", "410000000", "410000000");
+    expect_property("ro.boottime.zygote", "2100000000", "2100000000");
+    expect_property("ro.boot.verifiedbootstate", "green", "green");
+    expect_property("ro.boot.vbmeta.device_state", "locked", "locked");
+    expect_property("ro.boot.flash.locked", "1", "1");
+    expect_property("ro.debuggable", "0", "0");
+    expect_property("ro.build.tags", "release-keys", "release-keys");
+    expect_property("ro.build.flavor", "onyx-user", "onyx-user");
+    expect_property("init.svc.adbd", "stopped", "stopped");
+    expect_property("sys.usb.state", "mtp", "mtp");
+    expect_property("vendor.usb.config", "mtp", "mtp");
+    expect_property("persist.vendor.usb.config", "mtp", "mtp");
+    expect_property("ro.product.manufacturer", "nubia", "nubia");
+  }
+
+  // system_server keeps real boottime, ADB debug pid, scratch, USB & manufacturer values.
+  process(1000, "system_server");
+  expect_property("ro.boottime.adb_root", "2350000000", "2350000000");
+  expect_property("ro.boottime.adbd", "5160467064", "5160467064");
+  expect_property("init.svc_debug_pid.adbd", "2241", "2241");
+  expect_property("persist.adb.tls_server.enable", "1", "1");
+  expect_property("vendor.usb.config", "adb", "adb");
+  expect_property("dev.mnt.dev.mnt.scratch", "dm-7", "dm-7");
+  expect_property("ro.boottime.yasvara_sessiond", "2400000000", "2400000000");
+  expect_property("ro.product.manufacturer", "Xiaomi", "Xiaomi");
+}
 #endif
 
 static void run(const char* name, void (*test)()) {
@@ -882,6 +990,10 @@ int main() {
       pif_product_build_and_api_level_and_sys_markers);
   run("stealth remains active when PIF profile yields (pif.enabled=0)",
       stealth_independent_of_pif_yield);
+  run("per-app YasvaraSpoofProfiles packages are exempt from Bionic rkp_manufacturer",
+      rkp_manufacturer_per_app_spoof_exemptions);
+  run("Shopee/SeaBank (main + isolated u0_i12) and Duck Detector boottime + stealth audit",
+      shopee_and_duck_detector_boottime_and_stealth_audit);
 #else
   run("unhooked static/linker API remains real", unhooked);
 #endif

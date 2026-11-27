@@ -897,23 +897,6 @@ cc_library_static {
 // libc_bionic.a - home-grown C library code
 // ========================================================
 
-// The ADB surface hook uses C11 atomics, but libc_bionic is also built for arm64 targets
-// without LSE. Build it separately so -mno-outline-atomics keeps the CAS inline instead of
-// leaving __aarch64_cas4_relax to the final link.
-cc_library_static {
-    name: "libc_bionic_yasvara_adb_hide",
-    defaults: ["libc_defaults"],
-    sdclang: false,
-    srcs: ["bionic/yasvara_adb_hide.cpp"],
-    arch: {
-        arm64: {
-            cflags: ["-mno-outline-atomics"],
-        },
-    },
-    cppflags: ["-Wold-style-cast"],
-    include_dirs: ["bionic/libstdc++/include"],
-}
-
 cc_library_static {
     name: "libc_bionic",
     defaults: ["libc_defaults"],
@@ -1027,7 +1010,6 @@ cc_library_static {
         "bionic/netinet_in.cpp",
         "bionic/nl_types.cpp",
         "bionic/open.cpp",
-        "bionic/yasvara_policy_hide.cpp",
         "bionic/pathconf.cpp",
         "bionic/pause.cpp",
         "bionic/pidfd.cpp",
@@ -1319,7 +1301,6 @@ cc_library_static {
 
     whole_static_libs: [
         "//external/llvm-libc:llvmlibc",
-        "libc_bionic_yasvara_adb_hide",
         "libsystemproperties",
         "libicu4x_bionic",
     ],
