@@ -261,8 +261,10 @@ static void canonical_callback_lifetime() {
         assert(strcmp(retained, digest.c_str()) == 0);
         assert(retained == mapped);
         char scratch[YASVARA_PROP_OVERRIDE_MAX];
-        assert(yasvara_prop_override(kDigest, scratch) == mapped);
-        assert(yasvara_prop_synth_value(kDigest, scratch) == mapped);
+        const char* resolved = nullptr;
+        assert(yasvara_prop_resolve(kDigest, scratch, &resolved) == YASVARA_PROP_OVERRIDDEN);
+        assert(resolved == mapped);
+        assert(yasvara_prop_synth_digest_value(kDigest) == mapped);
       }
     }
   }
@@ -284,10 +286,11 @@ static void canonical_callback_lifetime() {
 
 static void expect_resolvers(const std::string& expected, bool valid) {
   char buffer[YASVARA_PROP_OVERRIDE_MAX];
-  const char* value = yasvara_prop_override(kDigest, buffer);
-  assert((value != nullptr) == valid);
-  if (value) assert(expected == value);
-  value = yasvara_prop_synth_value(kDigest, buffer);
+  const char* value = nullptr;
+  YasvaraPropVerdict v = yasvara_prop_resolve(kDigest, buffer, &value);
+  assert((v == YASVARA_PROP_OVERRIDDEN) == valid);
+  if (v == YASVARA_PROP_OVERRIDDEN) assert(value && expected == value);
+  value = yasvara_prop_synth_digest_value(kDigest);
   assert((value != nullptr) == valid);
   if (value) assert(expected == value);
   GuardedValue legacy;
@@ -475,8 +478,9 @@ static void public_boot_properties() {
         assert(!yasvara_prop_should_hide(name));
         assert(__system_property_find(name) == system_properties.Find(name));
         char buffer[YASVARA_PROP_OVERRIDE_MAX];
-        assert(yasvara_prop_override(name, buffer) == nullptr);
-        assert(yasvara_prop_synth_value(name, buffer) == nullptr);
+        const char* resolved = nullptr;
+        assert(yasvara_prop_resolve(name, buffer, &resolved) != YASVARA_PROP_OVERRIDDEN);
+        assert(yasvara_prop_synth_digest_value(name) == nullptr);
         GuardedValue unchanged;
         strcpy(unchanged.value(), "unchanged");
         assert(!yasvara_prop_should_spoof(name, unchanged.value()));
@@ -798,6 +802,35 @@ static void pif_product_build_and_api_level_and_sys_markers() {
   expect_property("sys.yasvara.sensor_deny_gen", "7", "7");
   expect_property("sys.yasvara.hentak.scan", "active", "active");
 }
+
+// Regression test for PIF vs Stealth split-brain: when persist.sys.yasvara.stealth=1 and
+// persist.sys.yasvara.pif.enabled=0 (user disabled PIF or Akar claims play_integrity),
+// boot/adb/marker stealth MUST remain active while collector PIF profile spoofing yields cleanly.
+static void stealth_independent_of_pif_yield() {
+  set("persist.sys.yasvara.stealth", "1");
+  set("persist.sys.yasvara.pif.enabled", "0");
+  set("persist.sys.yasvara.pif.model", "Pixel 9 Pro");
+  set("ro.product.model", "real-model");
+  set("ro.build.host", "custom-host");
+  set("ro.boot.verifiedbootstate", "orange");
+  set("init.svc.adbd", "running");
+  set("ro.yasvara.version", "17.0");
+
+  process(10000, "com.google.android.gms.unstable");
+  // Stealth stays active for collector:
+  expect_property("ro.boot.verifiedbootstate", "green", "green");
+  expect_property("init.svc.adbd", "stopped", "stopped");
+  expect_absent("ro.yasvara.version");
+  // Collector PIF identity yields cleanly:
+  expect_property("ro.product.model", "real-model", "real-model");
+  expect_property("ro.build.host", "custom-host", "custom-host");
+  // Collector can still inspect pif.enabled=0 so framework Java yields consistently:
+  expect_property("persist.sys.yasvara.pif.enabled", "0", "0");
+  // Enabling PIF takes effect live without stale cache:
+  set("persist.sys.yasvara.pif.enabled", "1");
+  expect_property("ro.product.model", "Pixel 9 Pro", "Pixel 9 Pro");
+  expect_property("ro.build.host", "android-build", "android-build");
+}
 #endif
 
 static void run(const char* name, void (*test)()) {
@@ -847,6 +880,8 @@ int main() {
   run("RKP manufacturer follows TrickyStore while PIF is off", rkp_manufacturer_independent_of_pif);
   run("ro.product.build.*, first_api_level vs api_level, and sys.yasvara hiding",
       pif_product_build_and_api_level_and_sys_markers);
+  run("stealth remains active when PIF profile yields (pif.enabled=0)",
+      stealth_independent_of_pif_yield);
 #else
   run("unhooked static/linker API remains real", unhooked);
 #endif

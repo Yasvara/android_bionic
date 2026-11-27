@@ -1361,6 +1361,8 @@ cc_library_static {
     name: "libc_system_property_api_yasvara",
     defaults: ["libc_system_property_api_defaults"],
     srcs: ["bionic/yasvara_prop_hide.cpp"],
+    generated_headers: ["yasvara_integrity_bionic_h"],
+    whole_static_libs: ["libyasvara_integrity_bionic"],
     cflags: ["-DYASVARA_PROP_HOOK"],
 }
 

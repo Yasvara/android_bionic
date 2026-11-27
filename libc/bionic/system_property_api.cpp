@@ -129,8 +129,7 @@ static const YasvaraSynthProp<yasvara_synth_name_size()> kSynthBootProps[] = {
 
 static const prop_info* yasvara_synth_find(const char* name) {
   if (!yasvara_prop_may_intercept(name)) return nullptr;
-  char dummy;
-  if (yasvara_prop_synth_value(name, &dummy)) {
+  if (yasvara_prop_synth_digest_value(name)) {
     static const YasvaraSynthProp<sizeof("ro.boot.vbmeta.digest")> digest = {
         static_cast<atomic_uint_least32_t>(0), "", "ro.boot.vbmeta.digest"};
     return reinterpret_cast<const prop_info*>(&digest);
