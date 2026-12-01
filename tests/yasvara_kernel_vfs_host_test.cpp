@@ -234,6 +234,44 @@ void test_mount_filtering_and_ro() {
   const SimMount* vis_data = resolve_visible(&data_f2fs, &redir, &same_root);
   assert(!redir && vis_data->mnt_id == 95 && vis_data->s_dev == 0xfe32);
 
+  // Zygote-lineage SELinux SID matching prevents linker64 (st_dev, st_ino) double-loads
+  // of preloaded libraries (e.g. libEGL.so / libEGL_adreno.so in Chrome GPU process):
+  // zygote, webview_zygote, zygote_next, and all direct zygote children (system_server,
+  // Settings, Phone, Bluetooth) share the app st_dev view while init/adbd/remount keep real dev.
+  const u32 sid_zygote = 101;
+  const u32 sid_webview_zygote = 102;
+  const u32 sid_zygote_next = 103;
+  const u32 sid_system_server = 200;
+  const u32 sid_adbd = 300;
+  const u32 sid_init = 1;
+  assert(yasvara_sid_matches_zygote(sid_zygote, sid_zygote, sid_webview_zygote, sid_zygote_next));
+  assert(yasvara_sid_matches_zygote(sid_webview_zygote, sid_zygote, sid_webview_zygote, sid_zygote_next));
+  assert(yasvara_sid_matches_zygote(sid_zygote_next, sid_zygote, sid_webview_zygote, sid_zygote_next));
+  assert(!yasvara_sid_matches_zygote(sid_system_server, sid_zygote, sid_webview_zygote, sid_zygote_next));
+  assert(!yasvara_sid_matches_zygote(sid_adbd, sid_zygote, sid_webview_zygote, sid_zygote_next));
+  assert(!yasvara_sid_matches_zygote(sid_init, sid_zygote, sid_webview_zygote, sid_zygote_next));
+  assert(!yasvara_sid_matches_zygote(0, sid_zygote, sid_webview_zygote, sid_zygote_next));
+  // Missing optional zygote_next SID (0) must never match SID 0 or other domains.
+  assert(!yasvara_sid_matches_zygote(0, sid_zygote, 0, 0));
+  assert(yasvara_sid_matches_zygote(sid_zygote, sid_zygote, 0, 0));
+
+  auto should_norm_dev = [&](uint32_t uid, u32 cur_sid, u32 parent_sid) {
+    return host_is_app_uid(uid) ||
+           yasvara_sid_matches_zygote(cur_sid, sid_zygote, sid_webview_zygote, sid_zygote_next) ||
+           yasvara_sid_matches_zygote(parent_sid, sid_zygote, sid_webview_zygote, sid_zygote_next);
+  };
+  // Zygote preload (uid 0, u:r:zygote:s0) & Chrome GPU (uid 10098) & system_server (uid 1000, ppid=zygote)
+  // MUST all normalize st_dev identically to prevent linker64 double-loading libEGL_adreno.so.
+  assert(should_norm_dev(0, sid_zygote, sid_init));
+  assert(should_norm_dev(1053, sid_webview_zygote, sid_zygote));
+  assert(should_norm_dev(0, sid_zygote_next, sid_init));
+  assert(should_norm_dev(1000, sid_system_server, sid_zygote));
+  assert(should_norm_dev(10098, 400, sid_zygote));
+  // Native root/shell daemons forked from init/adbd keep raw overlay st_dev.
+  assert(!should_norm_dev(0, sid_init, sid_init));
+  assert(!should_norm_dev(0, sid_adbd, sid_init));
+  assert(!should_norm_dev(2000, 301, sid_adbd));
+
   // System partition ro normalization targets.
   const char* ro_targets[] = {
       "/", "/system", "/system/apex", "/vendor", "/product",

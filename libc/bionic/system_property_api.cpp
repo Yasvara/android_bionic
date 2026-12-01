@@ -64,6 +64,10 @@ const char* yasvara_prop_raw_get_ro(const char* name) {
       &value);
   return value;
 }
+
+uint32_t yasvara_prop_area_serial(void) {
+  return system_properties.AreaSerial();
+}
 #else
 bool yasvara_prop_is_app_process() {
   return false;
