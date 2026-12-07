@@ -788,11 +788,31 @@ static void pif_product_build_and_api_level_and_sys_markers() {
   expect_property("ro.board.api_level", "202404", "202404");
   expect_property("ro.llndk.api_level", "202404", "202404");
 
+  // Android 15+ GRF: first_api_level >= 35 must NOT overwrite 6-digit YYYYMM
+  // ro.board/vendor/odm.first_api_level (while ro.product.first_api_level still updates).
+  set("ro.product.first_api_level", "35");
+  set("ro.board.first_api_level", "202404");
+  set("persist.sys.yasvara.pif.first_api_level", "35");
+  expect_property("ro.product.first_api_level", "35", "35");
+  expect_property("ro.board.first_api_level", "202404", "202404");
+  set("ro.board.first_api_level", "31");
+  set("persist.sys.yasvara.pif.first_api_level", "34");
+
   expect_absent("sys.yasvara.sensor_deny_gen");
   expect_absent("sys.yasvara.hentak.scan");
 
   // Ordinary app sees no PIF leak and sys.yasvara.* remains hidden.
   process(10000, "example.app");
+  // Android 15+ GRF: first_api_level >= 35 must NOT overwrite 6-digit YYYYMM
+  // ro.board/vendor/odm.first_api_level (while ro.product.first_api_level still updates).
+  set("ro.product.first_api_level", "35");
+  set("ro.board.first_api_level", "202404");
+  set("persist.sys.yasvara.pif.first_api_level", "35");
+  expect_property("ro.product.first_api_level", "35", "35");
+  expect_property("ro.board.first_api_level", "202404", "202404");
+  set("ro.board.first_api_level", "31");
+  set("persist.sys.yasvara.pif.first_api_level", "34");
+
   expect_absent("sys.yasvara.sensor_deny_gen");
   expect_absent("sys.yasvara.hentak.scan");
   expect_property("ro.vendor.first_api_level", "31", "31");
@@ -821,9 +841,9 @@ static void stealth_independent_of_pif_yield() {
   expect_property("ro.boot.verifiedbootstate", "green", "green");
   expect_property("init.svc.adbd", "stopped", "stopped");
   expect_absent("ro.yasvara.version");
-  // Collector PIF identity yields cleanly:
+  // Collector PIF identity yields cleanly, while custom builder host stays normalized:
   expect_property("ro.product.model", "real-model", "real-model");
-  expect_property("ro.build.host", "custom-host", "custom-host");
+  expect_property("ro.build.host", "android-build", "android-build");
   // Collector can still inspect pif.enabled=0 so framework Java yields consistently:
   expect_property("persist.sys.yasvara.pif.enabled", "0", "0");
   // Enabling PIF takes effect live without stale cache:
