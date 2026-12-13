@@ -768,7 +768,7 @@ static void pif_product_build_and_api_level_and_sys_markers() {
                   "caiman-user 16 BP22 134 release-keys");
   expect_property("ro.product.build.flavor", "caiman-user", "caiman-user");
   expect_property("ro.vendor.first_api_level", "34", "34");
-  expect_property("ro.board.first_api_level", "34", "34");
+  expect_property("ro.board.first_api_level", "32", "32");
   expect_property("ro.odm.first_api_level", "34", "34");
   expect_property("ro.vendor.api_level", "202404", "202404");
   expect_property("ro.board.api_level", "202404", "202404");
@@ -789,13 +789,15 @@ static void pif_product_build_and_api_level_and_sys_markers() {
   expect_property("ro.llndk.api_level", "202404", "202404");
 
   // Android 15+ GRF: first_api_level >= 35 must NOT overwrite 6-digit YYYYMM
-  // ro.board/vendor/odm.first_api_level (while ro.product.first_api_level still updates).
+  // ro.vendor/odm.first_api_level (while ro.product.first_api_level still updates,
+  // and ro.board.first_api_level stays pinned to 32 for PIF collectors).
   set("ro.product.first_api_level", "35");
-  set("ro.board.first_api_level", "202404");
+  set("ro.vendor.first_api_level", "202404");
   set("persist.sys.yasvara.pif.first_api_level", "35");
   expect_property("ro.product.first_api_level", "35", "35");
-  expect_property("ro.board.first_api_level", "202404", "202404");
-  set("ro.board.first_api_level", "31");
+  expect_property("ro.vendor.first_api_level", "202404", "202404");
+  expect_property("ro.board.first_api_level", "32", "32");
+  set("ro.vendor.first_api_level", "31");
   set("persist.sys.yasvara.pif.first_api_level", "34");
 
   expect_absent("sys.yasvara.sensor_deny_gen");
@@ -803,14 +805,13 @@ static void pif_product_build_and_api_level_and_sys_markers() {
 
   // Ordinary app sees no PIF leak and sys.yasvara.* remains hidden.
   process(10000, "example.app");
-  // Android 15+ GRF: first_api_level >= 35 must NOT overwrite 6-digit YYYYMM
-  // ro.board/vendor/odm.first_api_level (while ro.product.first_api_level still updates).
   set("ro.product.first_api_level", "35");
-  set("ro.board.first_api_level", "202404");
+  set("ro.vendor.first_api_level", "202404");
   set("persist.sys.yasvara.pif.first_api_level", "35");
   expect_property("ro.product.first_api_level", "35", "35");
-  expect_property("ro.board.first_api_level", "202404", "202404");
-  set("ro.board.first_api_level", "31");
+  expect_property("ro.vendor.first_api_level", "202404", "202404");
+  expect_property("ro.board.first_api_level", "31", "31");
+  set("ro.vendor.first_api_level", "31");
   set("persist.sys.yasvara.pif.first_api_level", "34");
 
   expect_absent("sys.yasvara.sensor_deny_gen");
@@ -902,6 +903,7 @@ static void shopee_and_duck_detector_boottime_and_stealth_audit() {
   set("persist.adb.tls_server.enable", "1");
   set("persist.adb.wifi.guid", "adb-cf49eff5-TCi0xi");
   set("sys.usb.state", "mtp,adb");
+  set("sys.usb.ffs.ready", "1");
   set("vendor.usb.config", "adb");
   set("persist.vendor.usb.config", "diag,serial_cdev,rmnet,dpl,qdss,adb");
   set("dev.mnt.blk.mnt.scratch", "sda33");
@@ -913,6 +915,15 @@ static void shopee_and_duck_detector_boottime_and_stealth_audit() {
   set("ro.boottime.adb_root", "2350000000");
   set("ro.boottime.yasvara_sessiond", "2400000000");
   set("ro.boottime.yasvara_rootd", "2450000000");
+  set("debug.yasvara.kaca_rt", "1");
+  set("debug.atrace.tags.enableflags", "0");
+  set("persist.sys.pentas.mode", "1");
+  set("yasvara.alih.scan", "1");
+  set("init.svc.vendor.yasvara-alsd", "running");
+  set("init.svc_debug_pid.vendor.yasvara-alsd", "1234");
+  set("ro.boottime.vendor.yasvara-alsd", "2500000000");
+  set("init.svc.hentak_scan", "stopped");
+  set("init.svc.lepasd", "running");
 
   struct ProbeProc {
     uid_t uid;
@@ -932,6 +943,15 @@ static void shopee_and_duck_detector_boottime_and_stealth_audit() {
     expect_absent("dev.mnt.rootdisk.mnt.scratch");
     expect_absent("ro.boottime.yasvara_sessiond");
     expect_absent("ro.boottime.yasvara_rootd");
+    expect_absent("debug.yasvara.kaca_rt");
+    expect_absent("persist.sys.pentas.mode");
+    expect_absent("yasvara.alih.scan");
+    expect_absent("init.svc.vendor.yasvara-alsd");
+    expect_absent("init.svc_debug_pid.vendor.yasvara-alsd");
+    expect_absent("ro.boottime.vendor.yasvara-alsd");
+    expect_absent("init.svc.hentak_scan");
+    expect_absent("init.svc.lepasd");
+    expect_property("debug.atrace.tags.enableflags", "0", "0");
     expect_property("dev.mnt.blk.data", "sda34", "sda34");
     expect_property("ro.boottime.init", "410000000", "410000000");
     expect_property("ro.boottime.zygote", "2100000000", "2100000000");
@@ -943,6 +963,7 @@ static void shopee_and_duck_detector_boottime_and_stealth_audit() {
     expect_property("ro.build.flavor", "onyx-user", "onyx-user");
     expect_property("init.svc.adbd", "stopped", "stopped");
     expect_property("sys.usb.state", "mtp", "mtp");
+    expect_property("sys.usb.ffs.ready", "0", "0");
     expect_property("vendor.usb.config", "mtp", "mtp");
     expect_property("persist.vendor.usb.config", "mtp", "mtp");
     expect_property("ro.product.manufacturer", "nubia", "nubia");
@@ -955,8 +976,13 @@ static void shopee_and_duck_detector_boottime_and_stealth_audit() {
   expect_property("init.svc_debug_pid.adbd", "2241", "2241");
   expect_property("persist.adb.tls_server.enable", "1", "1");
   expect_property("vendor.usb.config", "adb", "adb");
+  expect_property("sys.usb.ffs.ready", "1", "1");
   expect_property("dev.mnt.dev.mnt.scratch", "dm-7", "dm-7");
   expect_property("ro.boottime.yasvara_sessiond", "2400000000", "2400000000");
+  expect_property("debug.yasvara.kaca_rt", "1", "1");
+  expect_property("yasvara.alih.scan", "1", "1");
+  expect_property("persist.sys.pentas.mode", "1", "1");
+  expect_property("init.svc.vendor.yasvara-alsd", "running", "running");
   expect_property("ro.product.manufacturer", "Xiaomi", "Xiaomi");
 }
 #endif

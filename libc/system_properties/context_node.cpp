@@ -29,7 +29,12 @@
 #include "system_properties/context_node.h"
 
 #include <limits.h>
+#include <string.h>
 #include <unistd.h>
+
+#if defined(__BIONIC__)
+#include <private/android_filesystem_config.h>
+#endif
 
 #include <async_safe/log.h>
 
@@ -68,7 +73,71 @@ bool ContextNode::CheckAccessAndOpen() {
   return pa_;
 }
 
+#if defined(__BIONIC__)
+// Must stay in sync with kernel `yasvara_prop_area_is_shadowed()` and rootd `SHADOW_PROP_CONTEXTS`.
+// Only shadowed contexts are unmapped on app specialization; contexts like `debug_prop`,
+// `timezone_prop`, and `log_tag_prop` may be pinned by CachedProperty/prop_info* across fork.
+static bool yasvara_is_shadowed_prop_context(const char* ctx) {
+  if (!ctx || strncmp(ctx, "u:object_r:", 11) != 0) return false;
+  const char* t = ctx + 11;
+  switch (t[0]) {
+    case 'b':
+      return strcmp(t, "build_prop:s0") == 0 ||
+             strcmp(t, "build_vendor_prop:s0") == 0 ||
+             strcmp(t, "build_odm_prop:s0") == 0 ||
+             strcmp(t, "build_attestation_prop:s0") == 0 ||
+             strcmp(t, "bootloader_prop:s0") == 0 ||
+             strcmp(t, "boottime_prop:s0") == 0;
+    case 's':
+      return strcmp(t, "system_prop:s0") == 0 ||
+             strcmp(t, "shell_prop:s0") == 0 ||
+             strcmp(t, "system_adbd_prop:s0") == 0;
+    case 'v':
+      return strcmp(t, "vold_status_prop:s0") == 0 ||
+             strcmp(t, "vendor_usb_prop:s0") == 0;
+    case 'u':
+      return strcmp(t, "usb_control_prop:s0") == 0;
+    case 'f':
+      return strcmp(t, "ffs_control_prop:s0") == 0;
+    case 'i':
+      return strcmp(t, "init_service_status_prop:s0") == 0 ||
+             strcmp(t, "init_svc_debug_prop:s0") == 0;
+    case 'a':
+      return strcmp(t, "adbd_prop:s0") == 0;
+    default:
+      return false;
+  }
+}
+
+// Contexts mapped by zygote64 before fork that app processes must never retain in /proc/self/maps.
+static bool yasvara_is_zygote_only_prop_context(const char* ctx) {
+  if (!ctx || strncmp(ctx, "u:object_r:", 11) != 0) return false;
+  const char* t = ctx + 11;
+  return strcmp(t, "yasvara_akar_gen_prop:s0") == 0 ||
+         strcmp(t, "init_service_status_private_prop:s0") == 0;
+}
+#endif
+
 void ContextNode::ResetAccess() {
+#if defined(__BIONIC__)
+  if ((getuid() % AID_USER_OFFSET) >= AID_APP_START) {
+    // Avoid ~350 faccessat() syscalls + SELinux AVC audits on unmapped contexts: only drop
+    // zygote-inherited VMAs for shadowed areas (so next access lazily maps the kernel shadow)
+    // and zygote-private areas that apps cannot read.
+    if (pa_) {
+      if (yasvara_is_shadowed_prop_context(context_)) {
+        Unmap();
+        no_access_ = false;
+      } else if (yasvara_is_zygote_only_prop_context(context_)) {
+        Unmap();
+        no_access_ = true;
+      }
+    } else {
+      no_access_ = false;
+    }
+    return;
+  }
+#endif
   if (!CheckAccess()) {
     Unmap();
     no_access_ = true;

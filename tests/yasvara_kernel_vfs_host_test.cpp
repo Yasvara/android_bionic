@@ -81,6 +81,18 @@ void test_vma_marker_matching() {
       "/system_ext/lib64/libyasvara_kait.so",
       "/system_ext/framework/yasvara-kait.jar",
       "/system_ext/framework/oat/arm64/yasvara-kait.odex",
+      "u:object_r:yasvara_integrity_prop:s0",
+      "u:object_r:yasvara_pif_prop:s0",
+      "u:object_r:yasvara_akar_gen_prop:s0",
+      "u:object_r:custom_version_prop:s0",
+      "u:object_r:pentas_prop:s0",
+      "u:object_r:alih_scan_prop:s0",
+      "u:object_r:lepas_prop:s0",
+      "u:object_r:hentak_scan_prop:s0",
+      "u:object_r:legal_url_prop:s0",
+      "/dev/__properties__/u:object_r:yasvara_integrity_prop:s0",
+      "/dev/__properties__/u:object_r:yasvara_pif_prop:s0",
+      "/dev/__properties__/u:object_r:custom_version_prop:s0",
   };
   for (const char* s : forbidden) {
     assert(yasvara_is_forbidden_vma_str_n(s, 4096));
@@ -96,6 +108,11 @@ void test_vma_marker_matching() {
       "/data/app/~~xyz==/com.shopee.id-1/lib/arm64/libshpssdk_bank.so",
       "/product/overlay/GoogleWebViewOverlay/GoogleWebViewOverlay.apk",
       "/product/overlay/GmsConfigOverlay/GmsConfigOverlay.apk",
+      "u:object_r:build_prop:s0",
+      "u:object_r:default_prop:s0",
+      "/dev/__properties__/u:object_r:build_prop:s0",
+      "/dev/__properties__/u:object_r:default_prop:s0",
+      "/dev/__properties__/property_info",
       "[vdso]",
       "[anon:dalvik-jit-code-cache]",
       "xpose",      // 1 char too short
@@ -365,6 +382,11 @@ void test_hidden_paths_and_dirents_and_jdwp() {
       "/system/vendor/etc/selinux/vendor_sepolicy.cil",
       "/odm/etc/selinux/precompiled_sepolicy",
       "/vendor/odm/etc/selinux/precompiled_sepolicy",
+      "/system_ext/etc/selinux/system_ext_property_contexts",
+      "/system_ext/etc/selinux/system_ext_sepolicy.cil",
+      "/system/system_ext/etc/selinux/system_ext_property_contexts",
+      "/product/etc/selinux/product_property_contexts",
+      "/system/product/etc/selinux/product_sepolicy.cil",
       "/system/addon.d",
       "/system/addon.d/50-yasvara.sh",
       "/system/framework/org.lineageos.platform.jar",
@@ -429,6 +451,9 @@ void test_hidden_paths_and_dirents_and_jdwp() {
       "/sys/kernel/yasvara_hidex",
       "/vendor/etc/selinux/",
       "/odm/etc/selinux/",
+      "/system_ext/etc/selinux/",
+      "/product/etc/selinux/",
+      "/system/etc/selinux/plat_property_contexts",
       "/dev/socket",
       "/dev/socket/logd",
       "/dev/socket/adbdx",
@@ -448,7 +473,10 @@ void test_hidden_paths_and_dirents_and_jdwp() {
 
   // Directory classification & bounded (non-NUL-terminated) dirent filtering + RCU dir prefilter
   const char* hide_dirs[] = {
-      "/dev/socket", "/dev/socket/", "/system", "/vendor/etc/selinux", "/odm/etc/selinux/",
+      "/dev/socket", "/dev/socket/", "/dev/__properties__", "/dev/__properties__/",
+      "/system", "/vendor/etc/selinux", "/odm/etc/selinux/",
+      "/system_ext/etc/selinux", "/system/system_ext/etc/selinux",
+      "/product/etc/selinux", "/system/product/etc/selinux",
       "/sys/fs/selinux", "/sys/kernel", "/system_ext/bin", "/system_ext/lib64",
       "/system_ext/framework", "/system_ext/etc/init", "/product/overlay",
       "/system/etc/permissions",
@@ -468,6 +496,10 @@ void test_hidden_paths_and_dirents_and_jdwp() {
   assert(yasvara_classify_hide_dir_path("/system_ext/lib64") == YASVARA_DIR_SYSTEM_EXT_LIB64);
   assert(yasvara_classify_hide_dir_path("/system_ext/framework") == YASVARA_DIR_FRAMEWORK);
   assert(yasvara_classify_hide_dir_path("/system_ext/etc/init") == YASVARA_DIR_SYSTEM_EXT_INIT);
+  assert(yasvara_classify_hide_dir_path("/system_ext/etc/selinux") == YASVARA_DIR_SELINUX_ETC);
+  assert(yasvara_classify_hide_dir_path("/product/etc/selinux") == YASVARA_DIR_SELINUX_ETC);
+  assert(yasvara_classify_hide_dir_path("/system/etc/selinux") == YASVARA_DIR_NONE);
+  assert(yasvara_classify_hide_dir_path("/dev/__properties__") == YASVARA_DIR_DEV_PROPERTIES);
   assert(yasvara_classify_hide_dir_path("/data/local/tmp") == YASVARA_DIR_NONE);
 
   assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_ETC, ".", 1));
@@ -496,6 +528,19 @@ void test_hidden_paths_and_dirents_and_jdwp() {
   assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_FRAMEWORK, "services.jar", 12));
   assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_INIT, "init.yasvara-system_ext.rc", 26));
   assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_EXT_INIT, "hwservicemanager.rc", 19));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, ".", 1));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "..", 2));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "property_info", 13));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:build_prop:s0", 24));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:yasvara_integrity_prop:s0", 36));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:yasvara_pif_prop:s0", 30));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:yasvara_akar_gen_prop:s0", 35));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:custom_version_prop:s0", 33));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:pentas_prop:s0", 25));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:alih_scan_prop:s0", 28));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:lepas_prop:s0", 24));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:hentak_scan_prop:s0", 30));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:legal_url_prop:s0", 28));
 
   // Abstract @jdwp-control AF_UNIX matcher
   const char jdwp[] = "\0jdwp-control";

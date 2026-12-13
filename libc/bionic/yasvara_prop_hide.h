@@ -33,7 +33,7 @@ bool yasvara_prop_is_app_process();
 bool yasvara_prop_is_non_collector_app_process();
 
 // Sub-nanosecond 3-byte inline prefix reject covering 100% of properties Yasvara ever hides,
-// overrides, or normalizes: ro.*, persist.*, init.*, sys.*, service.*, vendor.*.
+// overrides, or normalizes: ro.*, persist.*, init.*, sys.*, service.*, vendor.*, dev.*, debug.*, yasvara.*.
 // Safely short-circuits left-to-right so 1-2 byte strings never read out of bounds.
 static inline bool yasvara_prop_may_intercept(const char* name) {
   if (__predict_false(!name || reinterpret_cast<uintptr_t>(name) < 0x1000)) return false;
@@ -43,6 +43,8 @@ static inline bool yasvara_prop_may_intercept(const char* name) {
     case 'i': return name[1] == 'n' && name[2] == 'i';
     case 's': return (name[1] == 'y' && name[2] == 's') || (name[1] == 'e' && name[2] == 'r');
     case 'v': return name[1] == 'e' && name[2] == 'n';
+    case 'd': return name[1] == 'e' && (name[2] == 'v' || name[2] == 'b');
+    case 'y': return name[1] == 'a' && name[2] == 's';
     default:  return false;
   }
 }
