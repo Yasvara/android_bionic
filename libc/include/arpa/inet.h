@@ -35,7 +35,6 @@
 #include <netinet/in.h>
 #include <stdint.h>
 #include <sys/types.h>
-#include <inaddr.h>
 
 __BEGIN_DECLS
 
