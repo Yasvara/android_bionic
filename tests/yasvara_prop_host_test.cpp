@@ -418,22 +418,23 @@ static void process_scope(bool enabled) {
     const char* name;
     bool app;
     bool collector;
+    bool vending;
   };
   for (const Mode& mode :
-       {Mode{0, "init", false, false}, Mode{1000, "system_server", false, false},
-        Mode{10000, "zygote64", false, false}, Mode{10000, "app_process64", false, false},
-        Mode{10000, "example.app", true, false},
-        Mode{10000, "com.google.android.gms", true, true},
-        Mode{10000, "com.google.android.gms.persistent", true, true},
-        Mode{10000, "com.google.android.gms.unstable", true, true},
-        Mode{10000, "com.google.android.gmsx", true, false},
-        Mode{10000, "com.android.vending", true, true},
-        Mode{10000, "com.android.vending:background", true, true},
-        Mode{110000, "example.app:worker", true, false}}) {
+       {Mode{0, "init", false, false, false}, Mode{1000, "system_server", false, false, false},
+        Mode{10000, "zygote64", false, false, false}, Mode{10000, "app_process64", false, false, false},
+        Mode{10000, "example.app", true, false, false},
+        Mode{10000, "com.google.android.gms", true, true, false},
+        Mode{10000, "com.google.android.gms.persistent", true, true, false},
+        Mode{10000, "com.google.android.gms.unstable", true, true, false},
+        Mode{10000, "com.google.android.gmsx", true, false, false},
+        Mode{10000, "com.android.vending", true, true, true},
+        Mode{10000, "com.android.vending:background", true, true, true},
+        Mode{110000, "example.app:worker", true, false, false}}) {
     process(mode.uid, mode.name);
     expect_property(kDigest, std::string(128, 'a'), "");
     expect_resolvers(std::string(128, 'a'), true);
-    const char* model = enabled && mode.collector ? "staged-model" : "real-model";
+    const char* model = enabled && mode.collector && !mode.vending ? "staged-model" : "real-model";
     expect_property("ro.product.model", model, model);
     const char* adbd = enabled && mode.app ? "stopped" : "running";
     expect_property("init.svc.adbd", adbd, adbd);
@@ -817,6 +818,78 @@ static void pif_product_build_and_api_level_and_sys_markers() {
   expect_absent("sys.yasvara.sensor_deny_gen");
   expect_absent("sys.yasvara.hentak.scan");
   expect_property("ro.vendor.first_api_level", "31", "31");
+
+  // Oversized (>=92B) same-device PIF fingerprint assembled from components must return
+  // the full string via __system_property_read_callback and "" (AOSP kLongFlag) via legacy
+  // __system_property_get — never leaking the mismatched real host fingerprint.
+  // Same-device PIF also applies to Play Store (com.android.vending) and preserves native
+  // GRF ro.board.first_api_level (202404).
+  set("ro.product.vendor.device", "onyx");
+  set("ro.product.device", "onyx");
+  set("ro.board.first_api_level", "202404");
+  set("ro.product.first_api_level", "35");
+  set("ro.build.fingerprint",
+      "POCO/onyx_global/onyx:16/BP2A.250605.031.A3/OS3.0.303.0.WOLMIXM:user/release-keys");
+  set("persist.sys.yasvara.pif.fingerprint", "");
+  set("persist.sys.yasvara.pif.brand", "POCO");
+  set("persist.sys.yasvara.pif.name", "onyx_global");
+  set("persist.sys.yasvara.pif.device", "onyx");
+  set("persist.sys.yasvara.pif.release", "17");
+  set("persist.sys.yasvara.pif.build_id", "CP2A.260605.016");
+  set("persist.sys.yasvara.pif.incremental", "17OS4.0.261119.233507133.QCPEGL.S");
+  set("persist.sys.yasvara.pif.build_type", "user");
+  set("persist.sys.yasvara.pif.build_tags", "release-keys");
+  set("persist.sys.yasvara.pif.first_api_level", "35");
+  process(10000, "com.google.android.gms.unstable");
+  const std::string fp92 =
+      "POCO/onyx_global/onyx:17/CP2A.260605.016/17OS4.0.261119.233507133.QCPEGL.S:user/release-keys";
+  assert(fp92.size() == 92);
+  expect_property("ro.build.fingerprint", fp92, "");
+  expect_property("ro.board.first_api_level", "202404", "202404");
+  process(10000, "com.android.vending");
+  expect_property("ro.build.fingerprint", fp92, "");
+  expect_property("ro.board.first_api_level", "202404", "202404");
+
+  // Foreign-device PIF: Play Store (com.android.vending) stays stock-aligned on Build.*/fp
+  // (matching Java !isVending) while still serving PIF first_api_level & board.first_api_level=32
+  // to Vending's ahbr.java (bxyq).
+  set("persist.sys.yasvara.pif.fingerprint",
+      "google/bluejay_beta/bluejay:CANARY/ZP11.261016.008/16754936:user/release-keys");
+  set("persist.sys.yasvara.pif.device", "bluejay");
+  set("persist.sys.yasvara.pif.first_api_level", "32");
+  set("persist.sys.yasvara.pif.security_patch", "2026-11-05");
+  set("ro.bootloader", "onyx-7.19.0");
+  set("ro.product.board", "sun");
+  set("ro.hardware", "qcom");
+  set("ro.boot.hardware", "qcom");
+  set("ro.boot.hardware.sku", "onyx");
+  set("ro.boot.product.hardware.sku", "onyx");
+  set("ro.build.date.utc", "1797067934");
+  set("ro.vendor.build.date.utc", "1797100724");
+  set("ro.build.host", "ndiklinuxpc");
+  set("ro.build.id", "CQ2A.261015.002");
+  process(10000, "com.google.android.gms.unstable");
+  expect_property("ro.bootloader", "bluejay-1.0", "bluejay-1.0");
+  expect_property("ro.product.board", "bluejay", "bluejay");
+  expect_property("ro.hardware", "bluejay", "bluejay");
+  expect_property("ro.boot.hardware", "bluejay", "bluejay");
+  expect_property("ro.boot.hardware.sku", "bluejay", "bluejay");
+  expect_property("ro.boot.product.hardware.sku", "bluejay", "bluejay");
+  expect_property("ro.build.date.utc", "1793836800", "1793836800");
+  expect_property("ro.vendor.build.date.utc", "1793836800", "1793836800");
+  process(10000, "com.android.vending");
+  expect_property("ro.build.fingerprint",
+                  "POCO/onyx_global/onyx:16/BP2A.250605.031.A3/OS3.0.303.0.WOLMIXM:user/release-keys",
+                  "POCO/onyx_global/onyx:16/BP2A.250605.031.A3/OS3.0.303.0.WOLMIXM:user/release-keys");
+  expect_property("ro.bootloader", "onyx-7.19.0", "onyx-7.19.0");
+  expect_property("ro.product.board", "sun", "sun");
+  expect_property("ro.hardware", "qcom", "qcom");
+  expect_property("ro.boot.hardware", "qcom", "qcom");
+  expect_property("ro.boot.hardware.sku", "onyx", "onyx");
+  expect_property("ro.build.host", "android-build", "android-build");
+  expect_property("ro.build.id", "BP2A.250605.031.A3", "BP2A.250605.031.A3");
+  expect_property("ro.board.first_api_level", "32", "32");
+  expect_property("ro.product.first_api_level", "32", "32");
 
   // System daemon sees real sys.yasvara.* values.
   process(1000, "system_server");
