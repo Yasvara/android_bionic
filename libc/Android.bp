@@ -617,6 +617,18 @@ cc_library_static {
         "upstream-openbsd/lib/libc/include/",
         "upstream-openbsd/lib/libc/stdio/",
     ],
+    arch: {
+        arm64: {
+            exclude_srcs: [
+                "upstream-openbsd/lib/libc/string/wcschr.c",
+                "upstream-openbsd/lib/libc/string/wcscmp.c",
+                "upstream-openbsd/lib/libc/string/wcsncmp.c",
+                "upstream-openbsd/lib/libc/string/wcsnlen.c",
+                "upstream-openbsd/lib/libc/string/wcsrchr.c",
+                "upstream-openbsd/lib/libc/string/wmemcmp.c",
+            ],
+        },
+    },
 }
 
 cc_library_static {
@@ -626,6 +638,14 @@ cc_library_static {
         "upstream-openbsd/lib/libc/string/memmem.c",
         "upstream-openbsd/lib/libc/string/strstr.c",
     ],
+    arch: {
+        arm64: {
+            exclude_srcs: [
+                "upstream-openbsd/lib/libc/string/memmem.c",
+                "upstream-openbsd/lib/libc/string/strstr.c",
+            ],
+        },
+    },
     cflags: [
         "-include openbsd-compat.h",
         "-Wno-sign-compare",
@@ -1206,6 +1226,14 @@ cc_library_static {
                 "arch-arm64/bionic/vfork.S",
                 "arch-arm64/oryon/memcpy-nt.S",
                 "arch-arm64/oryon/memset-nt.S",
+                "arch-arm64/string/memmem.S",
+                "arch-arm64/string/strstr.S",
+                "arch-arm64/string/wcschr.S",
+                "arch-arm64/string/wcscmp.S",
+                "arch-arm64/string/wcsncmp.S",
+                "arch-arm64/string/wcsnlen.S",
+                "arch-arm64/string/wcsrchr.S",
+                "arch-arm64/string/wmemcmp.S",
             ],
             whole_static_libs: [
                 "libc_bionic_portable_simd_arm64_neon_no_mte",

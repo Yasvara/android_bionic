@@ -542,6 +542,18 @@ void test_hidden_paths_and_dirents_and_jdwp() {
   assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:hentak_scan_prop:s0", 30));
   assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_PROPERTIES, "u:object_r:legal_url_prop:s0", 28));
 
+  // /data/adb hiding (stat/open/access + may_lookup traversal -> ENOENT for app UIDs)
+  assert(yasvara_match_hidden_path("/data/adb") == YASVARA_HIDE_PATH_ADB);
+  assert(yasvara_match_hidden_path("/data/adb/") == YASVARA_HIDE_PATH_ADB);
+  assert(yasvara_match_hidden_path("/data/adb/modules") == YASVARA_HIDE_PATH_ADB);
+  assert(yasvara_match_hidden_path("/data/adb/ksu") == YASVARA_HIDE_PATH_ADB);
+  assert(yasvara_match_hidden_path("/data/adbd") == YASVARA_HIDE_PATH_NONE);
+  assert(yasvara_match_hidden_path("/data/app") == YASVARA_HIDE_PATH_NONE);
+  assert(yasvara_leaf_name_maybe_hidden_n("adb", 3));
+  assert(!yasvara_leaf_name_maybe_hidden_n("app", 3));
+  assert(yasvara_parent_name_maybe_hidden_n("adb", 3));
+  assert(!yasvara_parent_name_maybe_hidden_n("app", 3));
+
   // Abstract @jdwp-control AF_UNIX matcher
   const char jdwp[] = "\0jdwp-control";
   const char other[] = "\0jdwp-controX";
