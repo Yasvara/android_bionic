@@ -510,6 +510,8 @@ void test_hidden_paths_and_dirents_and_jdwp() {
   assert(yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_SOCKET, "adbd.secure", 11));
   assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_DEV_SOCKET, "logd", 4));
   assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_ROOT, "addon.d", 7));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_ROOT, "xbin", 4));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_ROOT, "xbin2", 5));
   assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_SYSTEM_ROOT, "bin", 3));
   assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_FS, "policy", 6));
   assert(yasvara_should_hide_dirent_n(YASVARA_DIR_SELINUX_FS, "policy.cil", 10));
@@ -554,6 +556,31 @@ void test_hidden_paths_and_dirents_and_jdwp() {
   assert(yasvara_parent_name_maybe_hidden_n("adb", 3));
   assert(!yasvara_parent_name_maybe_hidden_n("app", 3));
 
+  // /system/xbin hiding (non-enrolled EROFS/overlay -> ENOENT; enrolled tmpfs stays visible)
+  assert(yasvara_match_hidden_path("/system/xbin") == YASVARA_HIDE_PATH_XBIN);
+  assert(sim_rcu_prefilter_hidden("/system/xbin"));
+  assert(yasvara_match_hidden_path("/system/xbin2") == YASVARA_HIDE_PATH_NONE);
+  assert(yasvara_match_hidden_path("/system/xbin/su") == YASVARA_HIDE_PATH_NONE);
+  assert(yasvara_leaf_name_maybe_hidden_n("xbin", 4));
+  assert(!yasvara_leaf_name_maybe_hidden_n("xbin2", 5));
+  assert(!yasvara_leaf_name_maybe_hidden_n("xml", 3));
+
+  // /adb_keys & /product/etc/security/adb_keys (userdebug-only) hiding
+  assert(yasvara_match_hidden_path("/adb_keys") == YASVARA_HIDE_PATH_ADB);
+  assert(sim_rcu_prefilter_hidden("/adb_keys"));
+  assert(yasvara_match_hidden_path("/product/etc/security/adb_keys") == YASVARA_HIDE_PATH_ADB);
+  assert(sim_rcu_prefilter_hidden("/product/etc/security/adb_keys"));
+  assert(yasvara_match_hidden_path("/system/product/etc/security/adb_keys") == YASVARA_HIDE_PATH_ADB);
+  assert(sim_rcu_prefilter_hidden("/system/product/etc/security/adb_keys"));
+  assert(yasvara_match_hidden_path("/adb_keys2") == YASVARA_HIDE_PATH_NONE);
+  assert(yasvara_classify_hide_dir_path("/") == YASVARA_DIR_ROOT);
+  assert(yasvara_classify_hide_dir_path("/product/etc/security") == YASVARA_DIR_PRODUCT_SECURITY);
+  assert(sim_rcu_prefilter_hide_dir("/product/etc/security"));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_ROOT, "adb_keys", 8));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_ROOT, "system", 6));
+  assert(yasvara_should_hide_dirent_n(YASVARA_DIR_PRODUCT_SECURITY, "adb_keys", 8));
+  assert(!yasvara_should_hide_dirent_n(YASVARA_DIR_PRODUCT_SECURITY, "cacerts", 7));
+
   // Abstract @jdwp-control AF_UNIX matcher
   const char jdwp[] = "\0jdwp-control";
   const char other[] = "\0jdwp-controX";
@@ -564,6 +591,25 @@ void test_hidden_paths_and_dirents_and_jdwp() {
   assert(!yasvara_is_jdwp_control_bytes(1, other, 2 + 13, 2));
   assert(!yasvara_is_jdwp_control_bytes(1, longer, 2 + 14, 2));
   assert(!yasvara_is_jdwp_control_bytes(1, nullptr, 2 + 13, 2));
+
+  // /proc/net/unix socket-path filter for app UIDs
+  assert(yasvara_should_hide_unix_proc_path_n(jdwp, 13));
+  assert(!yasvara_should_hide_unix_proc_path_n(other, 13));
+  assert(!yasvara_should_hide_unix_proc_path_n(longer, 14));
+  assert(yasvara_should_hide_unix_proc_path_n("/dev/socket/adbd", 17));
+  assert(yasvara_should_hide_unix_proc_path_n("/dev/socket/adbd", 16));
+  assert(yasvara_should_hide_unix_proc_path_n("/dev/socket/adbd.secure", 24));
+  assert(!yasvara_should_hide_unix_proc_path_n("/dev/socket/adbdx", 18));
+  assert(!yasvara_should_hide_unix_proc_path_n("/dev/socket/logd", 17));
+  assert(yasvara_should_hide_unix_proc_path_n("/data/misc/yasvara_root/run/ctl.sock", 37));
+  assert(yasvara_should_hide_unix_proc_path_n("/data/misc/yasvara_root/events.sock", 36));
+  assert(yasvara_should_hide_unix_proc_path_n("/data/misc/yasvara_root", 24));
+  assert(!yasvara_should_hide_unix_proc_path_n("/data/misc/yasvara_rootx", 25));
+  assert(yasvara_should_hide_unix_proc_path_n("/data/adb/ksu.sock", 19));
+  assert(!yasvara_should_hide_unix_proc_path_n("/data/adbd", 11));
+  assert(!yasvara_should_hide_unix_proc_path_n("/data/system/ndebugsocket", 26));
+  assert(!yasvara_should_hide_unix_proc_path_n(nullptr, 13));
+  assert(!yasvara_should_hide_unix_proc_path_n("", 0));
 }
 
 }  // namespace

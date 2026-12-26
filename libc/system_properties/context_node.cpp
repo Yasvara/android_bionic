@@ -83,18 +83,22 @@ static bool yasvara_is_shadowed_prop_context(const char* ctx) {
   switch (t[0]) {
     case 'b':
       return strcmp(t, "build_prop:s0") == 0 ||
+             strcmp(t, "build_bootimage_prop:s0") == 0 ||
              strcmp(t, "build_vendor_prop:s0") == 0 ||
              strcmp(t, "build_odm_prop:s0") == 0 ||
              strcmp(t, "build_attestation_prop:s0") == 0 ||
              strcmp(t, "bootloader_prop:s0") == 0 ||
              strcmp(t, "boottime_prop:s0") == 0;
+    case 'd':
+      return strcmp(t, "default_prop:s0") == 0;
     case 's':
       return strcmp(t, "system_prop:s0") == 0 ||
              strcmp(t, "shell_prop:s0") == 0 ||
              strcmp(t, "system_adbd_prop:s0") == 0;
     case 'v':
       return strcmp(t, "vold_status_prop:s0") == 0 ||
-             strcmp(t, "vendor_usb_prop:s0") == 0;
+             strcmp(t, "vendor_usb_prop:s0") == 0 ||
+             strcmp(t, "vendor_default_prop:s0") == 0;
     case 'u':
       return strcmp(t, "usb_control_prop:s0") == 0;
     case 'f':
