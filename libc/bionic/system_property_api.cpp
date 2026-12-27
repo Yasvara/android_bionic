@@ -39,12 +39,25 @@
 
 #include "private/bionic_defs.h"
 #include "yasvara_prop_hide.h"
+#if defined(YASVARA_PROP_HOOK)
+#include "pthread_internal.h"
+#endif
 
 static SystemProperties system_properties;
 static_assert(__is_trivially_constructible(SystemProperties),
               "System Properties must be trivially constructable");
 
 #if defined(YASVARA_PROP_HOOK)
+static inline int yasvara_fast_pid(void) {
+  pthread_internal_t* self = __get_thread();
+  if (__predict_true(self)) {
+    pid_t cached_pid;
+    if (__predict_true(self->get_cached_pid(&cached_pid))) {
+      return static_cast<int>(cached_pid);
+    }
+  }
+  return static_cast<int>(getpid());
+}
 int yasvara_prop_raw_get(const char* name, char* value) {
   return system_properties.Get(name, value);
 }
@@ -147,20 +160,29 @@ static const prop_info* yasvara_synth_find(const char* name) {
 
 __BIONIC_WEAK_FOR_NATIVE_BRIDGE
 const prop_info* __system_property_find(const char* name) {
-  if (yasvara_prop_should_hide(name)) {
+#if defined(YASVARA_PROP_HOOK)
+  if (__predict_false(yasvara_prop_may_intercept(name)) &&
+      yasvara_prop_should_hide_fast(name, yasvara_fast_pid(), system_properties.AreaSerial())) {
     return nullptr;
   }
+#endif
   const prop_info* pi = system_properties.Find(name);
-  if (pi == nullptr && name != nullptr) return yasvara_synth_find(name);
+  if (pi == nullptr && __predict_false(yasvara_prop_may_intercept(name))) {
+    return yasvara_synth_find(name);
+  }
   return pi;
 }
 
 __BIONIC_WEAK_FOR_NATIVE_BRIDGE
 int __system_property_read(const prop_info* pi, char* name, char* value) {
   int len = system_properties.Read(pi, name, value);
-  if (yasvara_prop_should_spoof(pi->name, value)) {
-    return strlen(value);
+#if defined(YASVARA_PROP_HOOK)
+  if (__predict_false(pi && yasvara_prop_may_intercept(pi->name))) {
+    int spoof_len = yasvara_prop_should_spoof_fast(
+        pi->name, value, yasvara_fast_pid(), system_properties.AreaSerial());
+    if (spoof_len >= 0) return spoof_len;
   }
+#endif
   return len;
 }
 
@@ -222,11 +244,14 @@ void __system_property_read_callback(const prop_info* pi,
 
 __BIONIC_WEAK_FOR_NATIVE_BRIDGE
 int __system_property_get(const char* name, char* value) {
-  int len = system_properties.Get(name, value);
-  if (yasvara_prop_should_spoof(name, value)) {
-    return strlen(value);
+#if defined(YASVARA_PROP_HOOK)
+  if (__predict_false(yasvara_prop_may_intercept(name))) {
+    int spoof_len = yasvara_prop_should_spoof_fast(
+        name, value, yasvara_fast_pid(), system_properties.AreaSerial());
+    if (spoof_len >= 0) return spoof_len;
   }
-  return len;
+#endif
+  return system_properties.Get(name, value);
 }
 
 __BIONIC_WEAK_FOR_NATIVE_BRIDGE

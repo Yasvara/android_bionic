@@ -50,6 +50,10 @@ static inline bool yasvara_prop_may_intercept(const char* name) {
 }
 
 #if defined(YASVARA_PROP_HOOK) || defined(YASVARA_HOST_TEST)
+int yasvara_prop_should_spoof_len(const char* name, char* value);
+int yasvara_prop_should_spoof_fast(const char* name, char* value, int cur_pid,
+                                   uint32_t area_serial);
+bool yasvara_prop_should_hide_fast(const char* name, int cur_pid, uint32_t area_serial);
 bool yasvara_cmdline_is_zygote_ffi(const char* name);
 bool yasvara_cmdline_is_placeholder_ffi(const char* name);
 bool yasvara_cmdline_is_collector_ffi(const char* name);
@@ -72,7 +76,10 @@ static inline bool yasvara_cmdline_is_rkp_mfg_exempt(const char* n) {
 #if !defined(YASVARA_PROP_HOOK)
 // Static executables and the dynamic linker (libc.a, libc_nomalloc.a): no hooks, every read is real.
 static inline bool yasvara_prop_should_spoof(const char*, char*) { return false; }
+static inline int yasvara_prop_should_spoof_len(const char*, char*) { return -1; }
+static inline int yasvara_prop_should_spoof_fast(const char*, char*, int, uint32_t) { return -1; }
 static inline bool yasvara_prop_should_hide(const char*) { return false; }
+static inline bool yasvara_prop_should_hide_fast(const char*, int, uint32_t) { return false; }
 static inline const char* yasvara_prop_synth_digest_value(const char*) { return nullptr; }
 static inline int yasvara_prop_synth_absent_index(const char*) { return -1; }
 #endif
