@@ -120,7 +120,7 @@ cc_defaults {
     cppflags: ["-Wold-style-cast"],
 
     static_libs: [
-        "libziparchive",
+        "libziparchive_for_linker",
         "libbase",
         "libz",
 
